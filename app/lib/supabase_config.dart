@@ -20,15 +20,13 @@
 class SupabaseConfig {
   static const String url = String.fromEnvironment(
     'SUPABASE_URL',
-    defaultValue: 'YOUR_SUPABASE_URL',
+    defaultValue: 'https://bwllqdzalcuhadsxxjzs.supabase.co',
   );
 
   /// Publishable key (`sb_publishable_…`), or a legacy `anon` JWT.
   static const String publishableKey = String.fromEnvironment(
     'SUPABASE_PUBLISHABLE_KEY',
-    defaultValue: String.fromEnvironment(
-      'SUPABASE_ANON_KEY',
-      defaultValue: 'YOUR_SUPABASE_PUBLISHABLE_KEY',
+      defaultValue: 'sb_publishable_BeHfjeWSQoL1zDsNg3df1A_hn8XBkRu',
     ),
   );
 
