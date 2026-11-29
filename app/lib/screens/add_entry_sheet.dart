@@ -1,0 +1,442 @@
+import 'package:flutter/material.dart';
+
+import '../models.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
+
+class AddEntrySheet extends StatefulWidget {
+  const AddEntrySheet({super.key, required this.initialWeekday});
+
+  final int initialWeekday;
+
+  @override
+  State<AddEntrySheet> createState() => _AddEntrySheetState();
+}
+
+class _AddEntrySheetState extends State<AddEntrySheet> {
+  final _subject = TextEditingController();
+  final _topic = TextEditingController();
+  final _room = TextEditingController();
+
+  String _kind = 'study';
+  int _startMin = 19 * 60;
+  int _endMin = 20 * 60;
+  bool _share = false;
+  bool _saving = false;
+  late Set<int> _days = {widget.initialWeekday};
+
+  @override
+  void dispose() {
+    _subject.dispose();
+    _topic.dispose();
+    _room.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickTime({required bool isStart}) async {
+    final current = isStart ? _startMin : _endMin;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          timePickerTheme: const TimePickerThemeData(
+            backgroundColor: Hive.surfaceHi,
+            dialBackgroundColor: Hive.surface,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked == null) return;
+    setState(() {
+      final minutes = picked.hour * 60 + picked.minute;
+      if (isStart) {
+        _startMin = minutes;
+        if (_endMin <= _startMin) _endMin = (_startMin + 60).clamp(0, 1440);
+      } else {
+        _endMin = minutes <= _startMin ? _startMin + 30 : minutes;
+      }
+    });
+  }
+
+  Future<void> _save() async {
+    final state = HiveScope.of(context);
+    if (_subject.text.trim().isEmpty) {
+      showToast(context, 'Give the slot a subject first.', isError: true);
+      return;
+    }
+    if (_days.isEmpty) {
+      showToast(context, 'Pick at least one day.', isError: true);
+      return;
+    }
+    if (_endMin <= _startMin) {
+      showToast(context, 'End time must be after the start time.', isError: true);
+      return;
+    }
+
+    setState(() => _saving = true);
+    final navigator = Navigator.of(context);
+    try {
+      await state.addEntry(
+        subject: _subject.text,
+        topic: _topic.text,
+        weekdays: _days.toList()..sort(),
+        startMin: _startMin,
+        endMin: _endMin,
+        kind: _kind,
+        room: _room.text,
+        shareWithSection: _share,
+      );
+      if (!mounted) return;
+      showToast(
+        context,
+        _share ? 'Added for your whole section · alarms set' : 'Slot added · alarm set',
+      );
+      navigator.pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showToast(context, 'Could not save: $e', isError: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
+    final isAdmin = state.me?.isAdmin ?? false;
+    final subjects = <String>{
+      ...state.entries.map((e) => e.subject),
+      ...state.exams.map((e) => e.subject),
+    }.toList();
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.9,
+      minChildSize: 0.55,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (context, scrollController) => Column(
+        children: [
+          const SizedBox(height: 12),
+          Container(
+            width: 42,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Hive.line,
+              borderRadius: BorderRadius.circular(99),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              controller: scrollController,
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'New timetable slot',
+                        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close, color: Hive.muted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Your alarm is scheduled automatically — 30 minutes before class, right on time for study blocks.',
+                  style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
+                ),
+                const SizedBox(height: 20),
+                _KindToggle(
+                  kind: _kind,
+                  onChanged: (k) => setState(() => _kind = k),
+                ),
+                const SizedBox(height: 18),
+                TextField(
+                  controller: _subject,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    hintText: 'Subject or topic group',
+                    prefixIcon: Icon(Icons.book_outlined, size: 19, color: Hive.muted),
+                  ),
+                ),
+                if (subjects.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 32,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: subjects.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, i) => GestureDetector(
+                        onTap: () => setState(() => _subject.text = subjects[i]),
+                        child: Center(
+                          child: Pill(
+                            label: subjects[i],
+                            color: Hive.subjectColor(subjects[i]),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _topic,
+                  decoration: const InputDecoration(
+                    hintText: 'Topic / chapter (optional)',
+                    prefixIcon: Icon(Icons.menu_book_outlined, size: 19, color: Hive.muted),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                SectionLabel('Repeat on'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var d = 1; d <= 7; d++)
+                      GestureDetector(
+                        onTap: () => setState(() {
+                          _days.contains(d) ? _days.remove(d) : _days.add(d);
+                        }),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 150),
+                          width: 52,
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _days.contains(d) ? Hive.primary : Hive.surface,
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(
+                              color: _days.contains(d) ? Hive.primary : Hive.line,
+                            ),
+                          ),
+                          child: Text(
+                            weekdayNames[d - 1],
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: _days.contains(d) ? Colors.white : Hive.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _TimeField(
+                        label: 'Starts',
+                        value: fmtMinutes(_startMin),
+                        onTap: () => _pickTime(isStart: true),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _TimeField(
+                        label: 'Ends',
+                        value: fmtMinutes(_endMin),
+                        onTap: () => _pickTime(isStart: false),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _room,
+                  decoration: InputDecoration(
+                    hintText: _kind == 'class' ? 'Room / lab (optional)' : 'Place (optional)',
+                    prefixIcon: const Icon(Icons.place_outlined, size: 19, color: Hive.muted),
+                  ),
+                ),
+                if (isAdmin) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                    decoration: BoxDecoration(
+                      color: Hive.blue.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Hive.blue.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.groups_outlined, color: Hive.blue, size: 19),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Add for whole section',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              Text(
+                                'Everyone in your section gets it + a notification',
+                                style: TextStyle(color: Hive.muted, fontSize: 10.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _share,
+                          activeThumbColor: Hive.blue,
+                          onChanged: (v) => setState(() => _share = v),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Hive.primarySoft,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.alarm_on, color: Hive.primary, size: 19),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _kind == 'class'
+                              ? 'Alarm at ${fmtMinutes((_startMin - 30).clamp(0, 1439))} (30 min before) and at ${fmtMinutes(_startMin)}'
+                              : 'Alarm at ${fmtMinutes(_startMin)} · +10 points when you complete it',
+                          style: const TextStyle(fontSize: 12, height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                        )
+                      : Text(_share ? 'Add for everyone' : 'Add to timetable'),
+                ),
+                const SizedBox(height: 8),
+                const Center(
+                  child: Text(
+                    'Long-press a slot to remove it',
+                    style: TextStyle(color: Hive.muted, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _KindToggle extends StatelessWidget {
+  const _KindToggle({required this.kind, required this.onChanged});
+
+  final String kind;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: Hive.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Hive.line),
+      ),
+      child: Row(
+        children: [
+          for (final option in const [
+            ('class', 'Class', Icons.co_present_outlined),
+            ('study', 'Study block', Icons.menu_book_outlined),
+          ])
+            Expanded(
+              child: GestureDetector(
+                onTap: () => onChanged(option.$1),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  decoration: BoxDecoration(
+                    color: kind == option.$1 ? Hive.primary : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        option.$3,
+                        size: 15,
+                        color: kind == option.$1 ? Colors.white : Hive.muted,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        option.$2,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: kind == option.$1 ? Colors.white : Hive.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TimeField extends StatelessWidget {
+  const _TimeField({required this.label, required this.value, required this.onTap});
+
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: Hive.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Hive.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(color: Hive.muted, fontSize: 10.5)),
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    value,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const Icon(Icons.schedule, size: 17, color: Hive.muted),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

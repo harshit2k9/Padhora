@@ -1,0 +1,254 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'app_state.dart';
+import 'screens/auth_screen.dart';
+import 'screens/home_shell.dart';
+import 'screens/onboarding_screen.dart';
+import 'services/alarms.dart';
+import 'supabase_config.dart';
+import 'theme.dart';
+import 'widgets/common.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AlarmService.instance.init();
+
+  if (!SupabaseConfig.isConfigured) {
+    runApp(const _SetupApp());
+    return;
+  }
+
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    anonKey: SupabaseConfig.anonKey,
+  );
+
+  final state = AppState(Supabase.instance.client);
+  runApp(HiveApp(state: state));
+  unawaited(state.boot());
+}
+
+class HiveApp extends StatelessWidget {
+  const HiveApp({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return HiveScope(
+      state: state,
+      child: MaterialApp(
+        title: 'StudyHive',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(),
+        home: const _RootGate(),
+      ),
+    );
+  }
+}
+
+class _RootGate extends StatefulWidget {
+  const _RootGate();
+
+  @override
+  State<_RootGate> createState() => _RootGateState();
+}
+
+class _RootGateState extends State<_RootGate> {
+  bool? _seenIntro;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() => _seenIntro = prefs.getBool('seen_intro') ?? false);
+    });
+  }
+
+  Future<void> _markIntroSeen() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('seen_intro', true);
+    if (mounted) setState(() => _seenIntro = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
+
+    if (_seenIntro == null) return const _Splash();
+
+    if (!state.signedIn) {
+      if (!_seenIntro!) {
+        return OnboardingScreen(onFinish: _markIntroSeen);
+      }
+      return const AuthScreen();
+    }
+
+    if (state.loading && !state.ready) return const _Splash();
+
+    if (state.error != null && !state.ready) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.cloud_off_rounded, size: 44, color: Hive.muted),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Could not load your hive',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    state.error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Hive.muted, height: 1.5),
+                  ),
+                  const SizedBox(height: 22),
+                  ElevatedButton(
+                    onPressed: () => state.refresh(),
+                    child: const Text('Try again'),
+                  ),
+                  TextButton(
+                    onPressed: () => state.signOut(),
+                    child: const Text('Sign out'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return const HomeShell();
+  }
+}
+
+class _Splash extends StatelessWidget {
+  const _Splash();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xFF1B1540), Hive.bg],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+          ),
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 82,
+                height: 82,
+                decoration: BoxDecoration(
+                  gradient: Hive.gradient,
+                  borderRadius: BorderRadius.circular(26),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Hive.primary.withValues(alpha: 0.5),
+                      blurRadius: 40,
+                      offset: const Offset(0, 14),
+                    ),
+                  ],
+                ),
+                child: const Icon(Icons.hexagon_rounded, color: Colors.white, size: 44),
+              ),
+              const SizedBox(height: 22),
+              const Text(
+                'StudyHive',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Plan · Show up · Earn',
+                style: TextStyle(color: Hive.muted, fontSize: 13, letterSpacing: 1.2),
+              ),
+              const SizedBox(height: 30),
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown when the app was built without Supabase credentials.
+class _SetupApp extends StatelessWidget {
+  const _SetupApp();
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(),
+      home: Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(26),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 40),
+                const Icon(Icons.settings_suggest_rounded, size: 40, color: Hive.primary),
+                const SizedBox(height: 20),
+                const Text(
+                  'Connect Supabase first',
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Open app/lib/supabase_config.dart and paste your project URL and anon key '
+                  '(Supabase → Project Settings → API). Then run the SQL in supabase/schema.sql.',
+                  style: TextStyle(color: Hive.muted, height: 1.6),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Or build with:',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Hive.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Hive.line),
+                  ),
+                  child: const Text(
+                    'flutter build apk --release \\\n'
+                    '  --dart-define=SUPABASE_URL=https://xxx.supabase.co \\\n'
+                    '  --dart-define=SUPABASE_ANON_KEY=eyJhbGci...',
+                    style: TextStyle(fontSize: 11.5, height: 1.6, fontFamily: 'monospace'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
