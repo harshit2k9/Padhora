@@ -1,4 +1,4 @@
-package com.studyhive.studyhive
+package com.padhora.app
 
 import io.flutter.embedding.android.FlutterActivity
 

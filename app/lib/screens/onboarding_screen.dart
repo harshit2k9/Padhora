@@ -24,7 +24,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       color: Hive.primary,
       title: 'Plan it once.\nYou get the alarm.',
       body:
-          'Add your subjects and topics to the weekly timetable and StudyHive sets the alarm for you — 30 minutes before class, right on time for study blocks.',
+          'Add your subjects and topics to the weekly timetable and Padhora sets the alarm for you — 30 minutes before class, right on time for study blocks.',
     ),
     (
       icon: Icons.emoji_events_rounded,

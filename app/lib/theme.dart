@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// StudyHive palette — deep midnight with violet + mint accents.
+/// Padhora palette — deep midnight with violet + mint accents.
 class Hive {
   static const bg = Color(0xFF0B0B14);
   static const bg2 = Color(0xFF0F0F1C);

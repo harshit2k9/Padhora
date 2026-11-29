@@ -171,7 +171,7 @@ class MoreScreen extends StatelessWidget {
             _MenuTile(
               icon: Icons.info_outline,
               color: Hive.muted,
-              title: 'About StudyHive',
+              title: 'About Padhora',
               subtitle: 'Version 1.0.0',
               onTap: () => _about(context),
             ),
@@ -328,7 +328,7 @@ class MoreScreen extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Hive.surfaceHi,
-        title: const Text('StudyHive'),
+        title: const Text('Padhora'),
         content: const Text(
           'A study planner built around real habits: plan the week, get alarms automatically, '
           'earn points for showing up, and stay connected with your section.\n\n'
@@ -444,7 +444,7 @@ class _ReferralCard extends StatelessWidget {
             onTap: () async {
               await Clipboard.setData(
                 ClipboardData(
-                  text: 'Join me on StudyHive — plan your timetable, get alarms automatically '
+                  text: 'Join me on Padhora — plan your timetable, get alarms automatically '
                       'and earn points with your section. Use my code $code when you sign up. '
                       'We both get 100 points!',
                 ),
