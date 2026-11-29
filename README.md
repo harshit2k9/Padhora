@@ -10,6 +10,8 @@ Students plan topic-wise/subject-wise study slots, and the alarms are created au
 
 ## What is in this repo
 
+This is a standard Flutter project — the repo root is the app root, with every platform folder `flutter create` produces.
+
 ```
 lib/                     all app code
   main.dart              app entry, splash, auth gate
@@ -19,15 +21,22 @@ lib/                     all app code
   screens/               onboarding, auth, today, schedule, chat, rank,
                          exams, assignments, attendance, notifications, more
   widgets/               shared UI
+test/                    unit tests (models, clock formatting, attendance)
+assets/branding/         logo.png — the mark shown in-app
+pubspec.yaml             dependencies, app name, assets
+analysis_options.yaml    lint rules
+
 android/                 notifications, exact alarms, launcher icon, splash
   app/src/main/res/      mipmap-* icons, adaptive icon, launch/splash drawables
-assets/branding/         logo.png — the mark shown in-app
+ios/                     Xcode project, AppIcon set, LaunchScreen
+web/                     index.html, manifest.json, PWA icons
+macos/  linux/  windows/ desktop runners with the same icon and app name
+
 supabase/schema.sql      full database: tables, policies, triggers, storage
 docs/branding/           logo source + icon/splash preview sheet
-pubspec.yaml             dependencies, app name, assets
 ```
 
-The project root **is** the Flutter app (no nested `app/` folder) — run every Flutter command from the repo root.
+Run every Flutter command from the repo root.
 
 ---
 
@@ -102,6 +111,20 @@ flutter build apk --release --split-per-abi
 Install on a phone: copy the `.apk`, tap it, allow “Install unknown apps” for your file manager. With a USB cable: `flutter install --release`.
 
 The release build is signed with the debug keystore (see `android/app/build.gradle.kts`) — perfect for sideloading and testing. For Play Store uploads you'll add your own keystore and build `appbundle` instead; that is a separate step and was intentionally left out.
+
+### Other platforms
+
+The same codebase builds for every target; each just needs its own toolchain (`flutter doctor` tells you what is missing).
+
+```bash
+flutter build web --release          # → build/web/ (deploy anywhere static)
+flutter build ios --release          # macOS + Xcode only, needs a signing team
+flutter build macos --release
+flutter build linux --release
+flutter build windows --release
+```
+
+The Android build is the one wired end-to-end here: exact-alarm notifications, adaptive launcher icons and the Android 12 splash theme. The iOS, web and desktop folders carry the Padhora icon, name and (on iOS) launch screen, but no device testing has been done on them — and `flutter_local_notifications` needs extra iOS/permission setup before alarms fire there.
 
 ## 6. Make someone a section admin
 
