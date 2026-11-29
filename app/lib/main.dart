@@ -24,7 +24,7 @@ Future<void> main() async {
 
   await Supabase.initialize(
     url: SupabaseConfig.url,
-    anonKey: SupabaseConfig.anonKey,
+    anonKey: SupabaseConfig.publishableKey,
   );
 
   final state = AppState(Supabase.instance.client);
@@ -42,7 +42,7 @@ class HiveApp extends StatelessWidget {
     return HiveScope(
       state: state,
       child: MaterialApp(
-        title: 'StudyHive',
+        title: 'Padhora',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         home: const _RootGate(),
@@ -152,24 +152,24 @@ class _Splash extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 82,
-                height: 82,
+                width: 96,
+                height: 96,
+                clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
-                  gradient: Hive.gradient,
-                  borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(28),
                   boxShadow: [
                     BoxShadow(
-                      color: Hive.primary.withValues(alpha: 0.5),
-                      blurRadius: 40,
-                      offset: const Offset(0, 14),
+                      color: Hive.primary.withValues(alpha: 0.55),
+                      blurRadius: 46,
+                      offset: const Offset(0, 16),
                     ),
                   ],
                 ),
-                child: const Icon(Icons.hexagon_rounded, color: Colors.white, size: 44),
+                child: Image.asset('assets/branding/logo.png', fit: BoxFit.cover),
               ),
               const SizedBox(height: 22),
               const Text(
-                'StudyHive',
+                'Padhora',
                 style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
@@ -220,8 +220,9 @@ class _SetupApp extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'Open app/lib/supabase_config.dart and paste your project URL and anon key '
-                  '(Supabase → Project Settings → API). Then run the SQL in supabase/schema.sql.',
+                  'Open app/lib/supabase_config.dart and paste your project URL and publishable key '
+                  '(Supabase → Project Settings → API Keys → Publishable and secret keys). '
+                  'Then run the SQL in supabase/schema.sql.',
                   style: TextStyle(color: Hive.muted, height: 1.6),
                 ),
                 const SizedBox(height: 20),
@@ -240,7 +241,7 @@ class _SetupApp extends StatelessWidget {
                   child: const Text(
                     'flutter build apk --release \\\n'
                     '  --dart-define=SUPABASE_URL=https://xxx.supabase.co \\\n'
-                    '  --dart-define=SUPABASE_ANON_KEY=eyJhbGci...',
+                    '  --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_...',
                     style: TextStyle(fontSize: 11.5, height: 1.6, fontFamily: 'monospace'),
                   ),
                 ),

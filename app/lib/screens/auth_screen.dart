@@ -253,7 +253,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           TextSpan(
                             text: _isSignup
                                 ? 'Already have an account?  '
-                                : 'New to StudyHive?  ',
+                                : 'New to Padhora?  ',
                           ),
                           TextSpan(
                             text: _isSignup ? 'Sign in' : 'Create account',
@@ -295,8 +295,8 @@ class _BrandMark extends StatelessWidget {
         Container(
           width: 44,
           height: 44,
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            gradient: Hive.gradient,
             borderRadius: BorderRadius.circular(14),
             boxShadow: [
               BoxShadow(
@@ -306,11 +306,11 @@ class _BrandMark extends StatelessWidget {
               ),
             ],
           ),
-          child: const Icon(Icons.hexagon_rounded, color: Colors.white, size: 24),
+          child: Image.asset('assets/branding/logo.png', fit: BoxFit.cover),
         ),
         const SizedBox(width: 12),
         const Text(
-          'StudyHive',
+          'Padhora',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3),
         ),
       ],

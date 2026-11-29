@@ -1,6 +1,8 @@
-# StudyHive
+# Padhora
 
-A native Android study planner (Flutter) with a **serverless backend on Supabase's free tier** — no server to run, no monthly bill.
+**Padhora** (*padh* + *hora*, “study hours”) is a native Android study planner built with Flutter and a **serverless backend on Supabase's free tier** — no server to run, no monthly bill.
+
+<img src="docs/branding/preview.png" alt="Padhora logo, launcher icons and splash screen" width="720">
 
 Students plan topic-wise/subject-wise study slots, and the alarms are created automatically. They earn points for showing up, compete on a section leaderboard, chat with their own section, get exam dates and assignment reminders, and track attendance.
 
@@ -12,14 +14,17 @@ Students plan topic-wise/subject-wise study slots, and the alarms are created au
 app/                     Flutter Android app
   lib/                   all app code
     main.dart            app entry, splash, auth gate
-    supabase_config.dart ← put your 2 Supabase keys here
+    supabase_config.dart ← put your project URL + publishable key here
     app_state.dart       data layer + points/leaderboard/streak logic
     services/alarms.dart exact-alarm scheduler (OS notifications)
     screens/             onboarding, auth, today, schedule, chat, rank,
                          exams, assignments, attendance, notifications, more
     widgets/             shared UI
-  android/               pre-configured for notifications + exact alarms
+  android/               notifications, exact alarms, launcher icon, splash
+    app/src/main/res/    mipmap-* icons, adaptive icon, launch/splash drawables
+  assets/branding/       logo.png — the mark shown in-app
 supabase/schema.sql      full database: tables, policies, triggers, storage
+docs/branding/           logo source + icon/splash preview sheet
 ```
 
 ---
@@ -44,7 +49,8 @@ flutter doctor
 2. Open **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql), press **Run**. This creates every table, security policy, points trigger, the `materials` storage bucket and the 6 sample sections.
 3. **Authentication → Sign In / Providers → Email**: turn **off** “Confirm email”.
    (With it on, students must click an emailed link before their first login — the app handles that message, but off is smoother for a campus launch.)
-4. **Project Settings → API**: copy the **Project URL** and the **anon public** key.
+4. **Project Settings → API Keys**: copy the **Project URL** and the **publishable** key (it starts with `sb_publishable_`).
+   If your project still shows the legacy JWT `anon` key and no publishable key, press **Create new API keys** — or just paste the `anon` key, it still works.
 
 ## 3. Connect the app
 
@@ -52,7 +58,7 @@ Open [`app/lib/supabase_config.dart`](app/lib/supabase_config.dart) and paste th
 
 ```dart
 static const String url = 'https://abcdefgh.supabase.co';
-static const String anonKey = 'eyJhbGciOiJIUzI1NiIs...';
+static const String publishableKey = 'sb_publishable_...';
 ```
 
 Or leave the file untouched and pass them at build time:
@@ -60,10 +66,14 @@ Or leave the file untouched and pass them at build time:
 ```bash
 flutter build apk --release \
   --dart-define=SUPABASE_URL=https://abcdefgh.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=eyJhbGciOi...
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
 
-The anon key is safe to ship — all access is enforced by Row Level Security in the database.
+The **publishable** key is safe to ship: it only reaches what Row Level Security allows, so every student still sees only their own section's data.
+
+> **Never** put the **secret** key (`sb_secret_...`, formerly `service_role`) in the app. It bypasses every policy and belongs on a server only. The app never asks for it.
+>
+> Supabase is retiring the legacy `anon` / `service_role` JWT keys, so new projects should start on `sb_publishable_…` / `sb_secret_…`. The app reads `SUPABASE_PUBLISHABLE_KEY` and still accepts `SUPABASE_ANON_KEY` if you already scripted it.
 
 ## 4. Run it
 
@@ -138,7 +148,7 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 
 ## Notes, limits and troubleshooting
 
-- **No notification on Android?** The first run asks for notification + exact-alarm permission. If you tapped “Don't allow”, enable it in Android Settings → Apps → StudyHive → Notifications / Alarms & reminders. Some OEMs (Xiaomi, Oppo, Vivo) also need “Autostart” / battery “Unrestricted” for background alarms. **More → Alarms & permissions** re-requests and sends a test notification.
+- **No notification on Android?** The first run asks for notification + exact-alarm permission. If you tapped “Don't allow”, enable it in Android Settings → Apps → Padhora → Notifications / Alarms & reminders. Some OEMs (Xiaomi, Oppo, Vivo) also need “Autostart” / battery “Unrestricted” for background alarms. **More → Alarms & permissions** re-requests and sends a test notification.
 - **Signup says “check your email”** → email confirmation is still on in Supabase (step 2.3).
 - **“You don't have permission for that action”** → you're not an admin for that section (step 6), or you changed sections.
 - **Sections list is empty on signup** → the SQL script wasn't fully run; re-run `supabase/schema.sql` (it's idempotent).
@@ -148,6 +158,7 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 ## What was verified here
 
 - `flutter analyze` → **0 errors, 0 warnings** (only style infos).
-- `flutter test` → model/date/attendance unit tests pass.
+- `flutter test` → 4/4 model/date/attendance unit tests pass.
+- Launcher icon (legacy square + round + Android 8 adaptive foreground/background) and the launch/splash screen were generated and checked as PNGs; they have **not** been seen on a real launcher or device.
 - The Android manifest, Gradle desugaring and notification receivers are configured exactly as `flutter_local_notifications` v23 documents.
 - **Not verified:** no APK was built and no device/emulator run in this environment, and the app has not been exercised against a live Supabase project. Expect to run `flutter pub get` and `flutter build apk` locally; anything device-specific (alarm delivery, realtime chat) needs a real run.

@@ -172,7 +172,7 @@ class AlarmService {
       android: AndroidNotificationDetails(
         channel,
         channelName,
-        channelDescription: 'StudyHive reminders',
+        channelDescription: 'Padhora reminders',
         importance: Importance.max,
         priority: Priority.high,
         styleInformation: BigTextStyleInformation(body),
@@ -217,7 +217,7 @@ class AlarmService {
       android: AndroidNotificationDetails(
         'study_alarms',
         'Study alarms',
-        channelDescription: 'StudyHive reminders',
+        channelDescription: 'Padhora reminders',
         importance: Importance.max,
         priority: Priority.high,
       ),

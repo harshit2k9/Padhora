@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyhive/models.dart';
+import 'package:padhora/models.dart';
 
 void main() {
   test('formats minutes into a 12-hour clock', () {
