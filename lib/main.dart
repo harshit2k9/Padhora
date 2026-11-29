@@ -220,7 +220,7 @@ class _SetupApp extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'Open app/lib/supabase_config.dart and paste your project URL and publishable key '
+                  'Open lib/supabase_config.dart and paste your project URL and publishable key '
                   '(Supabase → Project Settings → API Keys → Publishable and secret keys). '
                   'Then run the SQL in supabase/schema.sql.',
                   style: TextStyle(color: Hive.muted, height: 1.6),

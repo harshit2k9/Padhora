@@ -11,21 +11,23 @@ Students plan topic-wise/subject-wise study slots, and the alarms are created au
 ## What is in this repo
 
 ```
-app/                     Flutter Android app
-  lib/                   all app code
-    main.dart            app entry, splash, auth gate
-    supabase_config.dart ← put your project URL + publishable key here
-    app_state.dart       data layer + points/leaderboard/streak logic
-    services/alarms.dart exact-alarm scheduler (OS notifications)
-    screens/             onboarding, auth, today, schedule, chat, rank,
+lib/                     all app code
+  main.dart              app entry, splash, auth gate
+  supabase_config.dart   ← put your project URL + publishable key here
+  app_state.dart         data layer + points/leaderboard/streak logic
+  services/alarms.dart   exact-alarm scheduler (OS notifications)
+  screens/               onboarding, auth, today, schedule, chat, rank,
                          exams, assignments, attendance, notifications, more
-    widgets/             shared UI
-  android/               notifications, exact alarms, launcher icon, splash
-    app/src/main/res/    mipmap-* icons, adaptive icon, launch/splash drawables
-  assets/branding/       logo.png — the mark shown in-app
+  widgets/               shared UI
+android/                 notifications, exact alarms, launcher icon, splash
+  app/src/main/res/      mipmap-* icons, adaptive icon, launch/splash drawables
+assets/branding/         logo.png — the mark shown in-app
 supabase/schema.sql      full database: tables, policies, triggers, storage
 docs/branding/           logo source + icon/splash preview sheet
+pubspec.yaml             dependencies, app name, assets
 ```
+
+The project root **is** the Flutter app (no nested `app/` folder) — run every Flutter command from the repo root.
 
 ---
 
@@ -54,7 +56,7 @@ flutter doctor
 
 ## 3. Connect the app
 
-Open [`app/lib/supabase_config.dart`](app/lib/supabase_config.dart) and paste them:
+Open [`lib/supabase_config.dart`](lib/supabase_config.dart) and paste them:
 
 ```dart
 static const String url = 'https://abcdefgh.supabase.co';
@@ -78,7 +80,6 @@ The **publishable** key is safe to ship: it only reaches what Row Level Security
 ## 4. Run it
 
 ```bash
-cd app
 flutter pub get
 flutter run            # phone plugged in with USB debugging, or an emulator
 ```
@@ -86,11 +87,10 @@ flutter run            # phone plugged in with USB debugging, or an emulator
 ## 5. Build the APK
 
 ```bash
-cd app
 flutter build apk --release
 ```
 
-Output: **`app/build/app/outputs/flutter-apk/app-release.apk`** (~25 MB, all CPUs).
+Output: **`build/app/outputs/flutter-apk/app-release.apk`** (~25 MB, all CPUs).
 
 Smaller per-CPU APKs (recommended if you share the file directly):
 
