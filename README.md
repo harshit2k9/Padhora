@@ -121,6 +121,17 @@ Install on a phone: copy the `.apk`, tap it, allow “Install unknown apps” fo
 
 The release build is signed with the debug keystore (see `android/app/build.gradle.kts`) — perfect for sideloading and testing. For Play Store uploads you'll add your own keystore and build `appbundle` instead; that is a separate step and was intentionally left out.
 
+### Download an APK built by CI
+
+Every push runs [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml): it installs the Flutter/Android toolchain, runs `flutter analyze --no-fatal-infos`, `flutter test`, builds `app-release.apk` and uploads it as a workflow artifact.
+
+1. Open the repository's **Actions** tab.
+2. Pick the latest **Android APK** run (green tick).
+3. Scroll to **Artifacts** and download `padhora-apk-<commit-sha>`.
+4. Unzip it and install `padhora-<short-sha>.apk` on the phone (allow “Install unknown apps”).
+
+No repository secrets are needed: the publishable Supabase URL/key are compiled in from `lib/supabase_config.dart`. Builds are signed with the debug keystore, which is fine for sideloading but not for the Play Store.
+
 ### Other platforms
 
 The same codebase builds for every target; each just needs its own toolchain (`flutter doctor` tells you what is missing).
