@@ -111,7 +111,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
     );
     if (ok != true) return;
     setState(() => _working = true);
-    final error = await state.archiveSemester(controller.text) as String?;
+    final error = await state.archiveSemester(controller.text);
     if (!mounted) return;
     setState(() => _working = false);
     showToast(context, error ?? 'Semester archived — fresh start ready', isError: error != null);

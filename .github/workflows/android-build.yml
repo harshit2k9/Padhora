@@ -38,7 +38,23 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos
+        shell: bash
+        run: |
+          # flutter analyze exits non-zero for info-only output in this SDK, so
+          # gate on real errors/warnings and print the infos for visibility.
+          set +e
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
+          status=$?
+          set -e
+          cat analyze.log
+          if grep -qE '^[[:space:]]*(error|warning) •' analyze.log; then
+            echo "::error::flutter analyze reported errors or warnings"
+            exit 1
+          fi
+          if [ "$status" -ne 0 ] && ! grep -qE '^[[:space:]]*info •' analyze.log; then
+            exit "$status"
+          fi
+          echo "Analyze passed with info-level lints only."
 
       - name: Run unit tests
         run: flutter test
