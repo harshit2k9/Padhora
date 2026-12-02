@@ -11,6 +11,7 @@ class EntryTile extends StatelessWidget {
     required this.done,
     this.onToggle,
     this.onDelete,
+    this.onFocus,
     this.showDay = false,
     this.isNow = false,
     this.busy = false,
@@ -20,6 +21,7 @@ class EntryTile extends StatelessWidget {
   final bool done;
   final VoidCallback? onToggle;
   final VoidCallback? onDelete;
+  final VoidCallback? onFocus;
   final bool showDay;
   final bool isNow;
   final bool busy;
@@ -172,6 +174,29 @@ class EntryTile extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onFocus != null) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: busy ? null : onFocus,
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 2),
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Hive.primary.withValues(alpha: 0.10),
+                        border: Border.all(
+                          color: Hive.primary.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.timer_outlined,
+                        size: 15,
+                        color: Hive.primary,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(width: 4),
                 GestureDetector(
                   onTap: busy ? null : onToggle,

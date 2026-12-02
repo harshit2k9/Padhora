@@ -1,22 +1,35 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_state.dart';
 import 'screens/auth_screen.dart';
+import 'screens/doubts_screen.dart';
 import 'screens/groups_screen.dart';
 import 'screens/home_shell.dart';
+import 'screens/notifications_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/alarms.dart';
+import 'services/home_widget_sync.dart';
+import 'services/push.dart';
 import 'supabase_config.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AlarmService.instance.init();
+  unawaited(PushService.init());
+  try {
+    await HomeWidget.registerInteractivityCallback(HomeWidgetSync.backgroundCallback);
+  } catch (_) {
+    // Home-screen widgets are Android-only.
+  }
 
   if (!SupabaseConfig.isConfigured) {
     runApp(const _SetupApp());
@@ -31,6 +44,20 @@ Future<void> main() async {
   final state = AppState(Supabase.instance.client);
   runApp(HiveApp(state: state));
   unawaited(state.boot());
+  unawaited(PushService.listen(onOpen: _openDeepLink));
+}
+
+/// Opens the screen a push notification points at.
+Future<void> _openDeepLink(String link) async {
+  final nav = appNavigatorKey.currentState;
+  if (nav == null) return;
+  if (link.startsWith('doubt')) {
+    await nav.push(MaterialPageRoute(builder: (_) => const DoubtsScreen()));
+  } else if (link.startsWith('chat')) {
+    await nav.push(MaterialPageRoute(builder: (_) => const NotificationsScreen()));
+  } else {
+    await nav.push(MaterialPageRoute(builder: (_) => const NotificationsScreen()));
+  }
 }
 
 class HiveApp extends StatelessWidget {
@@ -44,6 +71,7 @@ class HiveApp extends StatelessWidget {
       state: state,
       child: MaterialApp(
         title: 'Padhora',
+        navigatorKey: appNavigatorKey,
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         home: const _RootGate(),

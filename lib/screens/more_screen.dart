@@ -8,8 +8,15 @@ import '../widgets/common.dart';
 import 'assignments_screen.dart';
 import 'attendance_screen.dart';
 import 'exams_screen.dart';
+import '../services/ics.dart';
+import 'archive_screen.dart';
+import 'doubts_screen.dart';
 import 'groups_screen.dart';
+import 'manage_members_screen.dart';
 import 'notifications_screen.dart';
+import 'resources_screen.dart';
+import 'search_screen.dart';
+import 'stats_screen.dart';
 
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
@@ -105,6 +112,21 @@ class MoreScreen extends StatelessWidget {
                       Expanded(child: _Stat(value: '${state.streak}d', label: 'streak')),
                     ],
                   ),
+                  if (state.achievements.any((b) => b.unlocked)) ...[
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final badge in state.achievements.where((b) => b.unlocked))
+                          Pill(
+                            label: badge.title,
+                            color: Hive.gold,
+                            icon: badge.iconData,
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -178,6 +200,35 @@ class MoreScreen extends StatelessWidget {
               onTap: () => _push(context, const AttendanceScreen()),
             ),
             _MenuTile(
+              icon: Icons.folder_copy_outlined,
+              color: Hive.blue,
+              title: 'Resources',
+              subtitle: state.hasGroup
+                  ? 'Notes, PYQs and syllabus shared by your section'
+                  : 'Join a group to share notes and PYQs',
+              onTap: () => _push(context, const ResourcesScreen()),
+            ),
+            _MenuTile(
+              icon: Icons.forum_outlined,
+              color: Hive.pink,
+              title: 'Doubts',
+              subtitle: state.hasGroup
+                  ? (state.doubts.isEmpty
+                      ? 'Ask your section a question'
+                      : '${state.doubts.where((d) => d.isResolved).length} solved · ${state.doubts.length} total')
+                  : 'Join a group to ask and answer doubts',
+              onTap: () => _push(context, const DoubtsScreen()),
+            ),
+            _MenuTile(
+              icon: Icons.insights_outlined,
+              color: Hive.gold,
+              title: 'Study stats',
+              subtitle: state.focusSessions.isEmpty
+                  ? 'Streaks, focus time and planned vs completed hours'
+                  : '${state.streak}-day streak · ${hoursLabel(state.focusedMinutesTotal)} focused',
+              onTap: () => _push(context, const StatsScreen()),
+            ),
+            _MenuTile(
               icon: Icons.notifications_outlined,
               color: Hive.pink,
               title: 'Notifications',
@@ -185,6 +236,39 @@ class MoreScreen extends StatelessWidget {
               badge: state.unread,
               onTap: () => _push(context, const NotificationsScreen()),
             ),
+            const SizedBox(height: 18),
+            const SectionLabel('Tools'),
+            _MenuTile(
+              icon: Icons.search_rounded,
+              color: Hive.primary,
+              title: 'Search everything',
+              subtitle: 'Timetable, exams, assignments, chat, resources and doubts',
+              onTap: () => _push(context, const SearchScreen()),
+            ),
+            _MenuTile(
+              icon: Icons.event_available_outlined,
+              color: Hive.mint,
+              title: 'Export to Calendar (.ics)',
+              subtitle: '${state.entries.length} weekly slots + ${state.upcomingExams.length} exams',
+              onTap: () => _exportCalendar(context, state),
+            ),
+            _MenuTile(
+              icon: Icons.inventory_2_outlined,
+              color: Hive.orange,
+              title: 'Semester archive',
+              subtitle: state.archives.isEmpty
+                  ? 'Archive this semester and start fresh'
+                  : '${state.archives.length} archived semester${state.archives.length == 1 ? '' : 's'}',
+              onTap: () => _push(context, const ArchiveScreen()),
+            ),
+            if (state.me?.isAdmin == true && state.hasGroup)
+              _MenuTile(
+                icon: Icons.manage_accounts_outlined,
+                color: Hive.blue,
+                title: 'Manage members',
+                subtitle: 'Promote co-admins, remove members, transfer ownership',
+                onTap: () => _push(context, const ManageMembersScreen()),
+              ),
             const SizedBox(height: 18),
             const SectionLabel('Settings'),
             _MenuTile(
@@ -234,6 +318,22 @@ class MoreScreen extends StatelessWidget {
 
   void _push(BuildContext context, Widget screen) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+  }
+
+  Future<void> _exportCalendar(BuildContext context, dynamic state) async {
+    if (state.entries.isEmpty && state.exams.isEmpty) {
+      showToast(context, 'Add a slot or exam first.', isError: true);
+      return;
+    }
+    try {
+      await exportCalendar(
+        entries: state.entries as List<TimetableEntry>,
+        exams: state.exams as List<Exam>,
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      showToast(context, 'Could not open the share sheet on this device.', isError: true);
+    }
   }
 
   Future<void> _alarms(BuildContext context, dynamic state) async {

@@ -286,6 +286,58 @@ create trigger completion_points after insert on public.completions
   for each row execute function public.on_completion();
 
 -- ------------------------------------------------------------
+-- 6b. Focus sessions (Pomodoro timer -> real focus minutes)
+--     Points are computed here, never trusted from the client.
+-- ------------------------------------------------------------
+create table if not exists public.focus_sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  entry_id uuid references public.timetable(id) on delete set null,
+  subject text not null default '',
+  on_date date not null default current_date,
+  minutes int not null check (minutes between 1 and 600),
+  -- Filled by the trigger below, never accepted from the app.
+  points int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.focus_sessions enable row level security;
+
+drop policy if exists "focus_sessions_own" on public.focus_sessions;
+create policy "focus_sessions_own" on public.focus_sessions
+  for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+create index if not exists focus_sessions_user_date_idx
+  on public.focus_sessions (user_id, on_date desc);
+
+create or replace function public.on_focus_session()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_awarded int;
+  v_today int;
+begin
+  -- Reward at most 4 focused hours per day, so a stuck timer or a tampered
+  -- client can add time but not farm the leaderboard overnight.
+  select coalesce(sum(minutes), 0) into v_today
+    from public.focus_sessions
+   where user_id = new.user_id and on_date = new.on_date;
+  v_awarded := greatest(0, least(new.minutes, 240 - v_today));
+  new.points := (v_awarded / 5) * 2;   -- 2 points per 5 focused minutes
+  if new.points > 0 then
+    perform public.award_points(
+      new.user_id,
+      new.points,
+      'Focused ' || v_awarded || ' min'
+        || case when new.subject = '' then '' else ' · ' || new.subject end
+    );
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists focus_session_points on public.focus_sessions;
+create trigger focus_session_points before insert on public.focus_sessions
+  for each row execute function public.on_focus_session();
+
+-- ------------------------------------------------------------
 -- 7. Attendance
 -- ------------------------------------------------------------
 create table if not exists public.attendance (
@@ -658,3 +710,508 @@ begin
   update public.sections set invite_code = v_code where id = p_section;
   return v_code;
 end $$;
+-- ============================================================
+-- 14. Attendance confirmation (auto-pending -> present/absent)
+--     A class slot's end time creates a "pending" row in the app.
+--     Confirming it is the only way to earn the +5 attendance points.
+-- ============================================================
+alter table public.attendance drop constraint if exists attendance_status_check;
+alter table public.attendance add constraint attendance_status_check
+  check (status in ('present', 'absent', 'cancelled', 'pending'));
+
+create or replace function public.on_attendance_confirm()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if old.status = 'pending' and new.status = 'present' then
+    perform public.award_points(new.user_id, 5, 'Attended ' || new.subject);
+  end if;
+  return new;
+end $$;
+drop trigger if exists attendance_confirm_points on public.attendance;
+create trigger attendance_confirm_points after update on public.attendance
+  for each row execute function public.on_attendance_confirm();
+
+-- ============================================================
+-- 15. Section resources library (notes / PYQs / syllabus)
+-- ============================================================
+create table if not exists public.resources (
+  id uuid primary key default gen_random_uuid(),
+  section_id int not null references public.sections(id) on delete cascade,
+  uploaded_by uuid references public.profiles(id) on delete set null,
+  subject text not null,
+  category text not null default 'notes' check (category in ('notes', 'pyqs', 'syllabus')),
+  title text not null default '',
+  file_path text not null,
+  file_name text not null,
+  file_url text not null,
+  upvotes int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.resources enable row level security;
+
+drop policy if exists "resources_read" on public.resources;
+create policy "resources_read" on public.resources
+  for select to authenticated using (section_id = public.my_section());
+drop policy if exists "resources_insert" on public.resources;
+create policy "resources_insert" on public.resources
+  for insert to authenticated with check (
+    section_id = public.my_section() and uploaded_by = auth.uid()
+  );
+drop policy if exists "resources_delete" on public.resources;
+create policy "resources_delete" on public.resources
+  for delete to authenticated using (
+    uploaded_by = auth.uid()
+    or (section_id = public.my_section() and public.my_role() = 'admin')
+  );
+
+create table if not exists public.resource_upvotes (
+  resource_id uuid not null references public.resources(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (resource_id, user_id)
+);
+alter table public.resource_upvotes enable row level security;
+
+drop policy if exists "resource_upvotes_read" on public.resource_upvotes;
+create policy "resource_upvotes_read" on public.resource_upvotes
+  for select to authenticated using (
+    exists (select 1 from public.resources r
+             where r.id = resource_id and r.section_id = public.my_section())
+  );
+drop policy if exists "resource_upvotes_write" on public.resource_upvotes;
+create policy "resource_upvotes_write" on public.resource_upvotes
+  for insert to authenticated with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.resources r
+                 where r.id = resource_id and r.section_id = public.my_section())
+  );
+drop policy if exists "resource_upvotes_delete" on public.resource_upvotes;
+create policy "resource_upvotes_delete" on public.resource_upvotes
+  for delete to authenticated using (user_id = auth.uid());
+
+create or replace function public.sync_resource_upvotes()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.resources set upvotes = upvotes + 1 where id = new.resource_id;
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.resources set upvotes = greatest(0, upvotes - 1) where id = old.resource_id;
+    return old;
+  end if;
+  return null;
+end $$;
+drop trigger if exists resource_upvote_count on public.resource_upvotes;
+create trigger resource_upvote_count after insert or delete on public.resource_upvotes
+  for each row execute function public.sync_resource_upvotes();
+
+-- ============================================================
+-- 16. Doubts / Q&A board (section scoped)
+-- ============================================================
+create table if not exists public.doubts (
+  id uuid primary key default gen_random_uuid(),
+  section_id int not null references public.sections(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  subject text not null,
+  title text not null,
+  body text not null default '',
+  image_url text,
+  accepted_answer_id uuid,
+  created_at timestamptz not null default now()
+);
+alter table public.doubts enable row level security;
+
+drop policy if exists "doubts_read" on public.doubts;
+create policy "doubts_read" on public.doubts
+  for select to authenticated using (section_id = public.my_section());
+drop policy if exists "doubts_insert" on public.doubts;
+create policy "doubts_insert" on public.doubts
+  for insert to authenticated with check (
+    section_id = public.my_section() and user_id = auth.uid()
+  );
+drop policy if exists "doubts_update" on public.doubts;
+create policy "doubts_update" on public.doubts
+  for update to authenticated using (
+    section_id = public.my_section()
+    and (user_id = auth.uid() or public.my_role() = 'admin')
+  ) with check (section_id = public.my_section());
+drop policy if exists "doubts_delete" on public.doubts;
+create policy "doubts_delete" on public.doubts
+  for delete to authenticated using (
+    user_id = auth.uid() or (section_id = public.my_section() and public.my_role() = 'admin')
+  );
+
+create table if not exists public.doubt_answers (
+  id uuid primary key default gen_random_uuid(),
+  doubt_id uuid not null references public.doubts(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  body text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.doubt_answers enable row level security;
+
+drop policy if exists "doubt_answers_read" on public.doubt_answers;
+create policy "doubt_answers_read" on public.doubt_answers
+  for select to authenticated using (
+    exists (select 1 from public.doubts d
+             where d.id = doubt_id and d.section_id = public.my_section())
+  );
+drop policy if exists "doubt_answers_insert" on public.doubt_answers;
+create policy "doubt_answers_insert" on public.doubt_answers
+  for insert to authenticated with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.doubts d
+                 where d.id = doubt_id and d.section_id = public.my_section())
+  );
+drop policy if exists "doubt_answers_delete" on public.doubt_answers;
+create policy "doubt_answers_delete" on public.doubt_answers
+  for delete to authenticated using (
+    user_id = auth.uid()
+    or exists (select 1 from public.doubts d
+                where d.id = doubt_id and d.section_id = public.my_section()
+                  and public.my_role() = 'admin')
+  );
+
+do $$ begin
+  alter table public.doubts add constraint doubts_accepted_answer_fk
+    foreign key (accepted_answer_id) references public.doubt_answers(id) on delete set null;
+exception when duplicate_object then null; end $$;
+
+-- Only the asker or a section admin can pin an accepted answer.
+create or replace function public.accept_doubt_answer(p_doubt uuid, p_answer uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_author uuid; v_section int; v_answer_author uuid; v_title text;
+begin
+  select user_id, section_id, title into v_author, v_section, v_title
+    from public.doubts where id = p_doubt;
+  if v_author is null then raise exception 'Doubt not found'; end if;
+  if v_author <> auth.uid()
+     and not exists (select 1 from public.profiles
+                      where id = auth.uid() and section_id = v_section and role = 'admin') then
+    raise exception 'Only the author or a section admin can accept an answer';
+  end if;
+  if not exists (select 1 from public.doubt_answers where id = p_answer and doubt_id = p_doubt) then
+    raise exception 'That answer does not belong to this doubt';
+  end if;
+  update public.doubts set accepted_answer_id = p_answer where id = p_doubt;
+  select user_id into v_answer_author from public.doubt_answers where id = p_answer;
+  if v_answer_author is not null and v_answer_author <> auth.uid() then
+    insert into public.notifications (user_id, title, body, kind, link)
+    values (v_answer_author, 'Your answer was accepted', left(coalesce(v_title, ''), 120),
+            'doubt', 'doubt:' || p_doubt);
+  end if;
+end $$;
+grant execute on function public.accept_doubt_answer(uuid, uuid) to authenticated;
+
+create or replace function public.notify_doubt_answer()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_author uuid; v_title text;
+begin
+  select user_id, title into v_author, v_title from public.doubts where id = new.doubt_id;
+  if v_author is not null and v_author <> new.user_id then
+    insert into public.notifications (user_id, title, body, kind, link)
+    values (v_author, 'New answer on your doubt', left(coalesce(v_title, new.body), 120),
+            'doubt', 'doubt:' || new.doubt_id);
+  end if;
+  return new;
+end $$;
+drop trigger if exists doubt_answer_notify on public.doubt_answers;
+create trigger doubt_answer_notify after insert on public.doubt_answers
+  for each row execute function public.notify_doubt_answer();
+
+-- ============================================================
+-- 17. In-app admin tooling (section member management)
+-- ============================================================
+create or replace function public.section_members(p_section int)
+returns table (id uuid, name text, email text, role text, points int, joined_at timestamptz, is_me boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name, p.email, p.role, p.points, p.created_at, p.id = auth.uid()
+  from public.profiles p
+  where p.section_id = p_section
+    and exists (select 1 from public.profiles me
+                 where me.id = auth.uid() and me.section_id = p_section)
+  order by (p.role = 'admin') desc, p.points desc, p.name;
+$$;
+grant execute on function public.section_members(int) to authenticated;
+
+create or replace function public.set_member_role(p_section int, p_user uuid, p_role text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_owner uuid;
+begin
+  if p_role not in ('admin', 'student') then
+    raise exception 'Role must be admin or student';
+  end if;
+  select created_by into v_owner from public.sections where id = p_section;
+  if not exists (select 1 from public.profiles
+                  where id = auth.uid() and section_id = p_section and role = 'admin') then
+    raise exception 'Only a section admin can change roles';
+  end if;
+  if p_user = v_owner then
+    raise exception 'The group owner keeps admin rights';
+  end if;
+  update public.profiles set role = p_role
+   where id = p_user and section_id = p_section;
+end $$;
+grant execute on function public.set_member_role(int, uuid, text) to authenticated;
+
+create or replace function public.remove_section_member(p_section int, p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_owner uuid;
+begin
+  select created_by into v_owner from public.sections where id = p_section;
+  if not exists (select 1 from public.profiles
+                  where id = auth.uid() and section_id = p_section and role = 'admin') then
+    raise exception 'Only a section admin can remove members';
+  end if;
+  if p_user = v_owner then
+    raise exception 'Transfer ownership before removing the group owner';
+  end if;
+  update public.profiles set section_id = null, role = 'student'
+   where id = p_user and section_id = p_section;
+end $$;
+grant execute on function public.remove_section_member(int, uuid) to authenticated;
+
+create or replace function public.transfer_section_ownership(p_section int, p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from public.sections
+                  where id = p_section and created_by = auth.uid()) then
+    raise exception 'Only the group owner can transfer ownership';
+  end if;
+  if not exists (select 1 from public.profiles
+                  where id = p_user and section_id = p_section) then
+    raise exception 'That student is not in this section';
+  end if;
+  update public.sections set created_by = p_user where id = p_section;
+  update public.profiles set role = 'admin' where id = p_user;
+end $$;
+grant execute on function public.transfer_section_ownership(int, uuid) to authenticated;
+
+-- ============================================================
+-- 18. Achievement badges
+-- ============================================================
+create table if not exists public.badges (
+  code text primary key,
+  title text not null,
+  description text not null,
+  icon text not null default 'star',
+  sort int not null default 0
+);
+insert into public.badges (code, title, description, icon, sort) values
+  ('streak_7', 'First 7-Day Streak', 'Studied on seven days in a row.', 'fire', 1),
+  ('attendance_100', 'Perfect Attendance', '100% attendance in a subject (min 10 classes).', 'check', 2),
+  ('assignments_10', 'Deadline Keeper', 'Submitted ten assignments on time.', 'assignment', 3),
+  ('top3_week', 'Top 3 This Week', 'Finished a week in the top three of the leaderboard.', 'trophy', 4)
+on conflict (code) do update
+  set title = excluded.title,
+      description = excluded.description,
+      icon = excluded.icon,
+      sort = excluded.sort;
+
+create table if not exists public.user_badges (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  badge_code text not null references public.badges(code) on delete cascade,
+  unlocked_at timestamptz not null default now(),
+  primary key (user_id, badge_code)
+);
+alter table public.user_badges enable row level security;
+
+drop policy if exists "user_badges_read" on public.user_badges;
+create policy "user_badges_read" on public.user_badges
+  for select to authenticated using (
+    user_id = auth.uid()
+    or exists (select 1 from public.profiles p
+                where p.id = user_id and p.section_id = public.my_section())
+  );
+
+create or replace function public.award_badge(p_user uuid, p_code text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.user_badges (user_id, badge_code) values (p_user, p_code)
+  on conflict do nothing;
+end $$;
+
+create or replace function public.check_streak_badge()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_days int;
+begin
+  if new.done = false then return new; end if;
+  select count(distinct on_date) into v_days
+    from public.completions
+   where user_id = new.user_id and done and on_date > current_date - 7;
+  if v_days >= 7 then perform public.award_badge(new.user_id, 'streak_7'); end if;
+  return new;
+end $$;
+drop trigger if exists streak_badge on public.completions;
+create trigger streak_badge after insert on public.completions
+  for each row execute function public.check_streak_badge();
+
+create or replace function public.check_attendance_badge()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_present int; v_absent int;
+begin
+  if new.status <> 'present' then return new; end if;
+  select count(*) filter (where status = 'present'),
+         count(*) filter (where status = 'absent')
+    into v_present, v_absent
+    from public.attendance
+   where user_id = new.user_id and subject = new.subject;
+  if v_present >= 10 and v_absent = 0 then
+    perform public.award_badge(new.user_id, 'attendance_100');
+  end if;
+  return new;
+end $$;
+drop trigger if exists attendance_badge on public.attendance;
+create trigger attendance_badge after insert or update on public.attendance
+  for each row execute function public.check_attendance_badge();
+
+create or replace function public.check_assignment_badge()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_count int;
+begin
+  select count(*) into v_count
+    from public.submissions s
+    join public.assignments a on a.id = s.assignment_id
+   where s.user_id = new.user_id and s.created_at <= a.due_at;
+  if v_count >= 10 then perform public.award_badge(new.user_id, 'assignments_10'); end if;
+  return new;
+end $$;
+drop trigger if exists assignment_badge on public.submissions;
+create trigger assignment_badge after insert on public.submissions
+  for each row execute function public.check_assignment_badge();
+
+-- Weekly rank can't be observed from a row trigger, so the app calls this
+-- after loading the leaderboard. It only ever awards the caller.
+create or replace function public.refresh_weekly_rank_badge()
+returns void language plpgsql security definer set search_path = public as $$
+declare v_uid uuid := auth.uid(); v_rank int;
+begin
+  if v_uid is null then return; end if;
+  select count(*) + 1 into v_rank
+    from (select user_id, sum(delta) pts
+            from public.points_events
+           where created_at > now() - interval '7 days'
+           group by user_id) t
+   where t.pts > coalesce((select sum(delta) from public.points_events
+                            where user_id = v_uid
+                              and created_at > now() - interval '7 days'), 0);
+  if v_rank <= 3 then perform public.award_badge(v_uid, 'top3_week'); end if;
+end $$;
+grant execute on function public.refresh_weekly_rank_badge() to authenticated;
+
+-- ============================================================
+-- 19. Exam revision planner (per-student syllabus checklist)
+-- ============================================================
+create table if not exists public.exam_topics (
+  id uuid primary key default gen_random_uuid(),
+  exam_id uuid not null references public.exams(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null,
+  done boolean not null default false,
+  scheduled_entry_id uuid references public.timetable(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+alter table public.exam_topics enable row level security;
+
+drop policy if exists "exam_topics_own" on public.exam_topics;
+create policy "exam_topics_own" on public.exam_topics
+  for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- ============================================================
+-- 20. Semester archives (read-only history + reset)
+-- ============================================================
+create table if not exists public.semester_archives (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  section_id int references public.sections(id) on delete set null,
+  label text not null default 'Semester',
+  snapshot jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+alter table public.semester_archives enable row level security;
+
+drop policy if exists "archives_own" on public.semester_archives;
+create policy "archives_own" on public.semester_archives
+  for select to authenticated using (user_id = auth.uid());
+
+-- Archives the active semester, then clears the active tables. Section admins
+-- also archive and clear their section's shared timetable, exams and assignments.
+create or replace function public.archive_semester(p_label text default 'Semester')
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_section int;
+  v_owner boolean;
+  v_id uuid;
+  v_snapshot jsonb;
+begin
+  if v_uid is null then raise exception 'Not signed in'; end if;
+  select section_id into v_section from public.profiles where id = v_uid;
+  select coalesce(bool_or(created_by = v_uid), false) into v_owner
+    from public.sections where id = v_section;
+
+  v_snapshot := jsonb_build_object(
+    'timetable', coalesce((
+      select jsonb_agg(to_jsonb(t)) from public.timetable t
+       where t.owner_id = v_uid
+          or (v_owner and t.is_shared and t.section_id = v_section)), '[]'::jsonb),
+    'exams', coalesce((
+      select jsonb_agg(to_jsonb(e)) from public.exams e
+       where v_owner and e.section_id = v_section), '[]'::jsonb),
+    'assignments', coalesce((
+      select jsonb_agg(to_jsonb(a)) from public.assignments a
+       where v_owner and a.section_id = v_section), '[]'::jsonb),
+    'attendance', coalesce((
+      select jsonb_agg(to_jsonb(a)) from public.attendance a
+       where a.user_id = v_uid), '[]'::jsonb),
+    'points', (select points from public.profiles where id = v_uid),
+    'archived_at', now()
+  );
+
+  insert into public.semester_archives (user_id, section_id, label, snapshot)
+  values (v_uid, v_section, coalesce(nullif(btrim(p_label), ''), 'Semester'), v_snapshot)
+  returning id into v_id;
+
+  delete from public.attendance where user_id = v_uid;
+  delete from public.timetable where owner_id = v_uid;
+  if v_owner then
+    delete from public.timetable where section_id = v_section and is_shared;
+    delete from public.exams where section_id = v_section;
+    delete from public.assignments where section_id = v_section;
+  end if;
+  return v_id;
+end $$;
+grant execute on function public.archive_semester(text) to authenticated;
+
+-- ============================================================
+-- 21. Push tokens (+ notification deep links)
+-- ============================================================
+alter table public.notifications add column if not exists link text not null default '';
+
+create table if not exists public.user_push_tokens (
+  token text primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  platform text not null default 'android',
+  updated_at timestamptz not null default now()
+);
+alter table public.user_push_tokens enable row level security;
+
+drop policy if exists "push_tokens_own" on public.user_push_tokens;
+create policy "push_tokens_own" on public.user_push_tokens
+  for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Chat mentions: notify section classmates mentioned as @Firstname.
+create or replace function public.notify_message_mentions()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notifications (user_id, title, body, kind, link)
+  select p.id, 'You were mentioned', left(new.body, 120), 'mention', 'chat'
+    from public.profiles p
+   where p.section_id = new.section_id
+     and p.id <> new.user_id
+     and new.body ilike '%@' || split_part(p.name, ' ', 1) || '%';
+  return new;
+end $$;
+drop trigger if exists message_mention_notify on public.messages;
+create trigger message_mention_notify after insert on public.messages
+  for each row execute function public.notify_message_mentions();

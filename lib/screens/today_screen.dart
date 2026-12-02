@@ -6,7 +6,9 @@ import '../widgets/common.dart';
 import '../widgets/entry_tile.dart';
 import 'attendance_screen.dart';
 import 'exams_screen.dart';
+import 'focus_timer_screen.dart';
 import 'notifications_screen.dart';
+import 'search_screen.dart';
 
 class TodayScreen extends StatelessWidget {
   const TodayScreen({super.key});
@@ -56,6 +58,13 @@ class TodayScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  _IconButton(
+                    icon: Icons.search_rounded,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const SearchScreen()),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   _IconButton(
                     icon: Icons.notifications_none_rounded,
                     badge: state.unread,
@@ -112,6 +121,14 @@ class TodayScreen extends StatelessWidget {
                   ),
                 ],
               ),
+              if (state.pendingAttendanceToday.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _PendingAttendance(state: state),
+              ],
+              if (state.lowAttendanceSubjects.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _AttendanceWarning(subjects: state.lowAttendanceSubjects),
+              ],
               const SizedBox(height: 26),
               SectionLabel(
                 'Today · ${weekdayFull[DateTime.now().weekday - 1]}',
@@ -137,6 +154,7 @@ class TodayScreen extends StatelessWidget {
                     busy: state.busy,
                     isNow: entry.startMin <= nowMin && entry.endMin > nowMin,
                     onToggle: () => _toggle(context, state, entry),
+                    onFocus: () => _startFocus(context, entry),
                     onDelete: entry.ownerId == me.id
                         ? () => _delete(context, state, entry)
                         : null,
@@ -193,6 +211,18 @@ class TodayScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _startFocus(BuildContext context, TimetableEntry entry) async {
+    final points = await Navigator.of(context).push<int>(
+      MaterialPageRoute(builder: (_) => FocusTimerScreen(entry: entry)),
+    );
+    if (!context.mounted || points == null) return;
+    if (points > 0) {
+      showToast(context, 'Focus saved · +$points points');
+    } else {
+      showToast(context, 'Session saved. Your daily focus reward is maxed out.');
+    }
+  }
+
   Future<void> _delete(BuildContext context, dynamic state, TimetableEntry entry) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -226,6 +256,135 @@ class TodayScreen extends StatelessWidget {
       if (!context.mounted) return;
       showToast(context, 'Could not submit. Try again.', isError: true);
     }
+  }
+}
+
+class _PendingAttendance extends StatelessWidget {
+  const _PendingAttendance({required this.state});
+
+  final dynamic state;
+
+  @override
+  Widget build(BuildContext context) {
+    return HiveCard(
+      color: Hive.blue.withValues(alpha: 0.08),
+      borderColor: Hive.blue.withValues(alpha: 0.32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.fact_check_outlined, size: 18, color: Hive.blue),
+              SizedBox(width: 8),
+              Text('Confirm today\'s classes',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'These class slots have finished. One tap keeps your attendance honest.',
+            style: TextStyle(color: Hive.muted, fontSize: 11, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          for (final record in state.pendingAttendanceToday)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      record.subject,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  _ConfirmButton(
+                    label: 'Present',
+                    color: Hive.mint,
+                    onTap: () => state.confirmAttendance(
+                      subject: record.subject,
+                      date: DateTime.now(),
+                      status: 'present',
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _ConfirmButton(
+                    label: 'Absent',
+                    color: Hive.danger,
+                    onTap: () => state.confirmAttendance(
+                      subject: record.subject,
+                      date: DateTime.now(),
+                      status: 'absent',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConfirmButton extends StatelessWidget {
+  const _ConfirmButton({required this.label, required this.color, required this.onTap});
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: color),
+        ),
+      ),
+    );
+  }
+}
+
+class _AttendanceWarning extends StatelessWidget {
+  const _AttendanceWarning({required this.subjects});
+
+  final List<AttendanceSummary> subjects;
+
+  @override
+  Widget build(BuildContext context) {
+    final names = subjects.map((s) => '${s.subject} ${s.percent}%').join(' · ');
+    return HiveCard(
+      color: Hive.orange.withValues(alpha: 0.08),
+      borderColor: Hive.orange.withValues(alpha: 0.32),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          const Icon(Icons.warning_amber_rounded, size: 18, color: Hive.orange),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Attendance below 75%',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(names,
+                    style: const TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.4)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
