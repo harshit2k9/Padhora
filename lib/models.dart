@@ -153,6 +153,10 @@ class Section {
   final int memberCount;
   final bool isMember;
   final bool isAdmin;
+  /// Your role in this group, when you belong to it.
+  final String role;
+  /// True for the group whose timetable, chat and exams the app is showing.
+  final bool isActive;
 
   const Section({
     required this.id,
@@ -164,6 +168,8 @@ class Section {
     this.memberCount = 0,
     this.isMember = false,
     this.isAdmin = false,
+    this.role = 'student',
+    this.isActive = false,
   });
 
   factory Section.fromMap(Map<String, dynamic> m) => Section(
@@ -176,6 +182,8 @@ class Section {
         memberCount: asInt(m['member_count']),
         isMember: asBool(m['is_member']),
         isAdmin: asBool(m['is_admin']),
+        role: asString(m['role'], 'student'),
+        isActive: asBool(m['is_active']),
       );
 
   String get subtitle {

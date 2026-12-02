@@ -141,6 +141,45 @@ class _GroupsScreenState extends State<GroupsScreen> {
     await showHiveSheet(context, const _CreateGroupSheet());
   }
 
+  Future<void> _switchTo(Section group) async {
+    final state = HiveScope.of(context);
+    final err = await state.switchSection(group);
+    if (!mounted) return;
+    if (err != null) {
+      showToast(context, err, isError: true);
+      return;
+    }
+    showToast(context, 'Switched to ${group.name}');
+  }
+
+  Future<void> _leave(Section group) async {
+    final state = HiveScope.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Hive.surfaceHi,
+        title: Text('Leave ${group.name}?'),
+        content: const Text(
+          'You will stop seeing its timetable, chat, exams and assignments. '
+          'Your points and your other groups stay as they are, and you can rejoin '
+          'later with the invite code.',
+          style: TextStyle(height: 1.5),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Leave', style: TextStyle(color: Hive.danger)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final err = await state.leaveSection(group);
+    if (!mounted) return;
+    showToast(context, err ?? 'You left ${group.name}', isError: err != null);
+  }
+
   Future<void> _resetInvite() async {
     final state = HiveScope.of(context);
     final ok = await showDialog<bool>(
@@ -198,7 +237,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          inGroup ? 'Your group' : 'Find your group',
+                          inGroup ? 'Your groups' : 'Find your group',
                           style: const TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
@@ -208,7 +247,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         const SizedBox(height: 2),
                         Text(
                           inGroup
-                              ? 'Share the invite code so classmates can join.'
+                              ? 'Switch between your groups, or share an invite code so classmates can join.'
                               : 'Groups are created by section admins, then joined with an invite code.',
                           style: const TextStyle(color: Hive.muted, fontSize: 12, height: 1.4),
                         ),
@@ -229,6 +268,13 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                 children: [
                   if (inGroup) ...[
+                    _MyGroups(
+                      groups: state.myGroups,
+                      busy: state.busy,
+                      onSwitch: _switchTo,
+                      onLeave: _leave,
+                    ),
+                    const SizedBox(height: 16),
                     _InviteCard(
                       section: section,
                       isAdmin: section.isAdmin || (state.me?.isAdmin ?? false),
@@ -285,7 +331,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
                     ..._results.map(
                       (group) => _GroupRow(
                         group: group,
-                        onTap: inGroup ? null : () => _promptJoin(group),
+                        // Joining another group never leaves the current one.
+                        onTap: group.isMember ? null : () => _promptJoin(group),
                       ),
                     ),
                   const SizedBox(height: 22),
@@ -417,6 +464,108 @@ class _SearchBox extends StatelessWidget {
                 icon: const Icon(Icons.arrow_forward_rounded, size: 18, color: Hive.muted),
               ),
       ),
+    );
+  }
+}
+
+/// Every group you belong to, with the active one highlighted. Switch or
+/// leave from here; joining an extra group happens through the search below.
+class _MyGroups extends StatelessWidget {
+  const _MyGroups({
+    required this.groups,
+    required this.busy,
+    required this.onSwitch,
+    required this.onLeave,
+  });
+
+  final List<Section> groups;
+  final bool busy;
+  final ValueChanged<Section> onSwitch;
+  final ValueChanged<Section> onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    if (groups.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionLabel('Your groups · ${groups.length}'),
+        HiveCard(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            children: [
+              for (final group in groups)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: busy || group.isActive ? null : () => onSwitch(group),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: Hive.primary.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: const Icon(Icons.groups_outlined,
+                                      size: 17, color: Hive.primary),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        group.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        group.subtitle.isEmpty ? 'Invite only' : group.subtitle,
+                                        style: const TextStyle(color: Hive.muted, fontSize: 10.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (group.isActive)
+                        const Pill(label: 'Active', color: Hive.mint, icon: Icons.check)
+                      else
+                        TextButton(
+                          onPressed: busy ? null : () => onSwitch(group),
+                          child: const Text('Switch', style: TextStyle(fontSize: 12)),
+                        ),
+                      IconButton(
+                        onPressed: busy ? null : () => onLeave(group),
+                        icon: const Icon(Icons.logout, size: 16, color: Hive.muted),
+                        tooltip: group.role == 'admin' && group.isActive
+                            ? 'Transfer ownership, then leave'
+                            : 'Leave group',
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

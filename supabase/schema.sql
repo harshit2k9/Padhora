@@ -1276,3 +1276,370 @@ end $$;
 drop trigger if exists assignment_delete_points on public.assignments;
 create trigger assignment_delete_points before delete on public.assignments
   for each row execute function public.on_assignment_delete();
+
+-- ============================================================
+-- 23. Many groups per student (join several, switch, leave)
+--     profiles.section_id stays the *active* group that every
+--     screen reads; section_memberships is the real membership
+--     list. Joining never removes you from another group.
+-- ============================================================
+create table if not exists public.section_memberships (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  section_id int not null references public.sections(id) on delete cascade,
+  role text not null default 'student' check (role in ('student', 'admin')),
+  joined_at timestamptz not null default now(),
+  primary key (user_id, section_id)
+);
+alter table public.section_memberships enable row level security;
+
+-- You can see your own memberships; everything else goes through the RPCs.
+drop policy if exists "memberships_read" on public.section_memberships;
+create policy "memberships_read" on public.section_memberships
+  for select to authenticated using (user_id = auth.uid());
+revoke insert, update, delete on public.section_memberships from anon, authenticated;
+
+-- Backfill memberships from the single-group profile column (idempotent).
+insert into public.section_memberships (user_id, section_id, role, joined_at)
+select p.id, p.section_id, coalesce(p.role, 'student'), p.created_at
+  from public.profiles p
+ where p.section_id is not null
+on conflict (user_id, section_id) do nothing;
+
+-- True when the signed-in student belongs to a group (used by the app RPCs).
+create or replace function public.is_section_member(p_section int)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.section_memberships
+     where user_id = auth.uid() and section_id = p_section
+  );
+$$;
+grant execute on function public.is_section_member(int) to authenticated;
+
+-- Creating a group never takes you out of the others.
+create or replace function public.create_section(
+  p_name text,
+  p_branch text default '',
+  p_year int default 1,
+  p_description text default ''
+) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_name text := btrim(coalesce(p_name, ''));
+  v_row public.sections;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to create a group';
+  end if;
+  if v_name = '' then
+    raise exception 'Give your group a name';
+  end if;
+
+  insert into public.sections (name, branch, year, description, created_by)
+  values (
+    v_name,
+    coalesce(nullif(btrim(p_branch), ''), 'General'),
+    greatest(coalesce(p_year, 1), 1),
+    btrim(coalesce(p_description, '')),
+    auth.uid()
+  )
+  returning * into v_row;
+
+  insert into public.section_memberships (user_id, section_id, role)
+  values (auth.uid(), v_row.id, 'admin')
+  on conflict (user_id, section_id) do update set role = 'admin';
+
+  update public.profiles
+     set section_id = v_row.id, role = 'admin'
+   where id = auth.uid();
+
+  return v_row.invite_code;
+end $$;
+
+-- Joining adds a membership and makes that group the active one.
+-- Joining a group you already belong to simply switches to it.
+create or replace function public.join_section(p_code text)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_raw text := btrim(coalesce(p_code, ''));
+  v_code text;
+  v_row public.sections;
+  v_role text;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to join a group';
+  end if;
+
+  -- Accept a bare code or an old invite link (...?code=ABC).
+  v_code := upper(coalesce(
+    nullif(substring(v_raw from 'code=([A-Za-z0-9_-]+)'), ''),
+    nullif(substring(v_raw from '([A-Za-z0-9_-]+)\s*$'), ''),
+    v_raw
+  ));
+
+  if v_code = '' then
+    raise exception 'Enter the invite code from your group admin';
+  end if;
+
+  select * into v_row from public.sections where upper(invite_code) = v_code;
+  if v_row.id is null then
+    raise exception 'That invite code does not match any group';
+  end if;
+
+  v_role := case when v_row.created_by = auth.uid() then 'admin' else 'student' end;
+
+  insert into public.section_memberships (user_id, section_id, role)
+  values (auth.uid(), v_row.id, v_role)
+  on conflict (user_id, section_id) do nothing;
+
+  select role into v_role from public.section_memberships
+   where user_id = auth.uid() and section_id = v_row.id;
+
+  update public.profiles
+     set section_id = v_row.id, role = v_role
+   where id = auth.uid();
+
+  return v_row.name;
+end $$;
+
+-- Leaving removes one membership. The group owner must transfer first.
+create or replace function public.leave_section(p_section int)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_name text;
+  v_owner uuid;
+  v_active int;
+  v_next int;
+  v_next_role text;
+begin
+  if v_uid is null then
+    raise exception 'Sign in to leave a group';
+  end if;
+
+  select name, created_by into v_name, v_owner
+    from public.sections where id = p_section;
+  if v_name is null then
+    raise exception 'Group not found';
+  end if;
+  if v_owner = v_uid then
+    raise exception 'Transfer ownership before leaving this group';
+  end if;
+
+  delete from public.section_memberships
+   where user_id = v_uid and section_id = p_section;
+  if not found then
+    raise exception 'You are not in this group';
+  end if;
+
+  select section_id into v_active from public.profiles where id = v_uid;
+  if v_active = p_section then
+    select m.section_id, m.role into v_next, v_next_role
+      from public.section_memberships m
+     where m.user_id = v_uid
+     order by m.joined_at desc
+     limit 1;
+    update public.profiles
+       set section_id = v_next,
+           role = coalesce(v_next_role, 'student')
+     where id = v_uid;
+  end if;
+
+  return v_name;
+end $$;
+grant execute on function public.leave_section(int) to authenticated;
+
+-- Switch the active group. All group screens read profiles.section_id.
+create or replace function public.switch_section(p_section int)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare v_name text; v_role text;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to switch groups';
+  end if;
+  select s.name into v_name from public.sections s where s.id = p_section;
+  if v_name is null then
+    raise exception 'Group not found';
+  end if;
+  select role into v_role from public.section_memberships
+   where user_id = auth.uid() and section_id = p_section;
+  if v_role is null then
+    raise exception 'Join this group before switching to it';
+  end if;
+  update public.profiles
+     set section_id = p_section, role = v_role
+   where id = auth.uid();
+  return v_name;
+end $$;
+grant execute on function public.switch_section(int) to authenticated;
+
+-- Every group the student belongs to, for the "Your groups" list.
+create or replace function public.my_groups()
+returns table (
+  id int,
+  name text,
+  branch text,
+  year int,
+  description text,
+  invite_code text,
+  role text,
+  member_count bigint,
+  is_active boolean
+)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.name, s.branch, s.year, s.description, s.invite_code,
+         m.role,
+         (select count(*) from public.section_memberships x where x.section_id = s.id),
+         s.id = (select p.section_id from public.profiles p where p.id = auth.uid())
+    from public.section_memberships m
+    join public.sections s on s.id = m.section_id
+   where m.user_id = auth.uid()
+   order by (s.id = (select p.section_id from public.profiles p where p.id = auth.uid())) desc,
+            m.joined_at desc;
+$$;
+grant execute on function public.my_groups() to authenticated;
+
+-- Directory counts and badges now come from memberships.
+create or replace function public.section_directory(p_query text default '')
+returns table (
+  id int,
+  name text,
+  branch text,
+  year int,
+  description text,
+  invite_code text,
+  member_count bigint,
+  is_member boolean,
+  is_admin boolean
+)
+language sql stable security definer set search_path = public as $$
+  select s.id,
+         s.name,
+         s.branch,
+         s.year,
+         s.description,
+         case when exists (select 1 from public.section_memberships m
+                            where m.user_id = auth.uid() and m.section_id = s.id)
+              then s.invite_code else '' end,
+         (select count(*) from public.section_memberships m where m.section_id = s.id),
+         exists (select 1 from public.section_memberships m
+                  where m.user_id = auth.uid() and m.section_id = s.id),
+         exists (select 1 from public.section_memberships m
+                  where m.user_id = auth.uid() and m.section_id = s.id
+                    and m.role = 'admin')
+  from public.sections s
+  where btrim(coalesce(p_query, '')) = ''
+     or s.name ilike '%' || btrim(p_query) || '%'
+     or s.branch ilike '%' || btrim(p_query) || '%'
+  order by s.name
+  limit 50;
+$$;
+
+create or replace function public.section_members(p_section int)
+returns table (id uuid, name text, email text, role text, points int, joined_at timestamptz, is_me boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name, p.email, m.role, p.points, m.joined_at, p.id = auth.uid()
+  from public.section_memberships m
+  join public.profiles p on p.id = m.user_id
+  where m.section_id = p_section
+    and exists (select 1 from public.section_memberships me
+                 where me.user_id = auth.uid() and me.section_id = p_section)
+  order by (m.role = 'admin') desc, p.points desc, p.name;
+$$;
+grant execute on function public.section_members(int) to authenticated;
+
+create or replace function public.set_member_role(p_section int, p_user uuid, p_role text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_owner uuid;
+begin
+  if p_role not in ('admin', 'student') then
+    raise exception 'Role must be admin or student';
+  end if;
+  select created_by into v_owner from public.sections where id = p_section;
+  if not exists (select 1 from public.section_memberships
+                  where user_id = auth.uid() and section_id = p_section and role = 'admin') then
+    raise exception 'Only a section admin can change roles';
+  end if;
+  if p_user = v_owner then
+    raise exception 'The group owner keeps admin rights';
+  end if;
+  update public.section_memberships set role = p_role
+   where user_id = p_user and section_id = p_section;
+  -- Keep the active-group mirror in step when the target is viewing it.
+  update public.profiles set role = p_role
+   where id = p_user and section_id = p_section;
+end $$;
+grant execute on function public.set_member_role(int, uuid, text) to authenticated;
+
+create or replace function public.remove_section_member(p_section int, p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_owner uuid; v_next int; v_next_role text;
+begin
+  select created_by into v_owner from public.sections where id = p_section;
+  if not exists (select 1 from public.section_memberships
+                  where user_id = auth.uid() and section_id = p_section and role = 'admin') then
+    raise exception 'Only a section admin can remove members';
+  end if;
+  if p_user = v_owner then
+    raise exception 'Transfer ownership before removing the group owner';
+  end if;
+
+  delete from public.section_memberships
+   where user_id = p_user and section_id = p_section;
+
+  if exists (select 1 from public.profiles where id = p_user and section_id = p_section) then
+    select m.section_id, m.role into v_next, v_next_role
+      from public.section_memberships m
+     where m.user_id = p_user
+     order by m.joined_at desc
+     limit 1;
+    update public.profiles
+       set section_id = v_next, role = coalesce(v_next_role, 'student')
+     where id = p_user;
+  end if;
+end $$;
+grant execute on function public.remove_section_member(int, uuid) to authenticated;
+
+create or replace function public.transfer_section_ownership(p_section int, p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from public.sections
+                  where id = p_section and created_by = auth.uid()) then
+    raise exception 'Only the group owner can transfer ownership';
+  end if;
+  if not exists (select 1 from public.section_memberships
+                  where user_id = p_user and section_id = p_section) then
+    raise exception 'That student is not in this section';
+  end if;
+  update public.sections set created_by = p_user where id = p_section;
+  update public.section_memberships set role = 'admin'
+   where user_id = p_user and section_id = p_section;
+  update public.profiles set role = 'admin'
+   where id = p_user and section_id = p_section;
+end $$;
+grant execute on function public.transfer_section_ownership(int, uuid) to authenticated;
+
+-- Notifications go to every member of the group, not just the active one.
+create or replace function public.notify_section(p_section int, p_title text, p_body text, p_kind text default 'section')
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notifications (user_id, title, body, kind)
+  select m.user_id, p_title, p_body, p_kind
+    from public.section_memberships m
+   where m.section_id = p_section;
+end $$;
+
+create or replace function public.notify_message_mentions()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notifications (user_id, title, body, kind, link)
+  select p.id, 'You were mentioned', left(new.body, 120), 'mention', 'chat'
+    from public.profiles p
+    join public.section_memberships m on m.user_id = p.id
+   where m.section_id = new.section_id
+     and p.id <> new.user_id
+     and new.body ilike '%@' || split_part(p.name, ' ', 1) || '%';
+  return new;
+end $$;

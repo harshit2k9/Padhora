@@ -22,6 +22,8 @@ class AppState extends ChangeNotifier {
   Profile? me;
   Section? section;
   List<Section> sections = [];
+  /// Every group this student belongs to (the active one first).
+  List<Section> myGroups = [];
   List<TimetableEntry> entries = [];
   List<Exam> exams = [];
   List<Assignment> assignments = [];
@@ -118,6 +120,8 @@ class AppState extends ChangeNotifier {
   void _reset() {
     me = null;
     section = null;
+    sections = [];
+    myGroups = [];
     soloMode = false;
     entries = [];
     exams = [];
@@ -200,6 +204,39 @@ class AppState extends ChangeNotifier {
       } catch (_) {
         section = null;
       }
+    }
+
+    // Membership list: you can belong to several groups and switch between
+    // them, so this is separate from the active group above.
+    try {
+      final mine = await client.rpc('my_groups');
+      myGroups = (mine as List)
+          .map((r) => Section.fromMap(Map<String, dynamic>.from(r as Map)))
+          .toList();
+      if (section == null) {
+        try {
+          section = myGroups.firstWhere((s) => s.isActive);
+        } catch (_) {
+          section = null;
+        }
+      }
+    } catch (_) {
+      // Older schema without section_memberships: keep the single group.
+      myGroups = section == null
+          ? []
+          : [Section(
+              id: section!.id,
+              name: section!.name,
+              branch: section!.branch,
+              year: section!.year,
+              description: section!.description,
+              inviteCode: section!.inviteCode,
+              memberCount: section!.memberCount,
+              isMember: true,
+              isAdmin: section!.isAdmin,
+              role: section!.isAdmin ? 'admin' : 'student',
+              isActive: true,
+            )];
     }
   }
 
@@ -1371,6 +1408,39 @@ class AppState extends ChangeNotifier {
     try {
       await client.rpc('join_section', params: {'p_code': codeOrLink.trim()});
       await _clearSoloMode();
+      await loadAll();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Switch to another group you already belong to.
+  Future<String?> switchSection(Section group) async {
+    if (group.isActive) return null;
+    busy = true;
+    notifyListeners();
+    try {
+      await client.rpc('switch_section', params: {'p_section': group.id});
+      await loadAll();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Leave one group. Your other groups and their data stay untouched.
+  Future<String?> leaveSection(Section group) async {
+    busy = true;
+    notifyListeners();
+    try {
+      await client.rpc('leave_section', params: {'p_section': group.id});
       await loadAll();
       return null;
     } catch (e) {
