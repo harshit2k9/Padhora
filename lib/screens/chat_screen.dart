@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'groups_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -119,6 +120,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
+    if (state.section == null) return const _NoGroupChat();
     final messages = state.messages;
     final adminIds = {
       for (final p in state.people)
@@ -289,6 +291,69 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
+}
+
+/// Shown in the Section tab while the student has not joined a group yet.
+class _NoGroupChat extends StatelessWidget {
+  const _NoGroupChat();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 12, 20, 8),
+              child: Text(
+                'Section chat',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.forum_outlined, size: 40, color: Hive.muted),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Chat lives in a group',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Notes, PYQs and doubts are shared with your section. '
+                        'Join a group and this tab fills up.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.5),
+                      ),
+                      const SizedBox(height: 18),
+                      ElevatedButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const GroupsScreen()),
+                        ),
+                        child: const Text('Find your group'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _Bubble extends StatelessWidget {

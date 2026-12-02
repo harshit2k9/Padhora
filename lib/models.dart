@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'supabase_config.dart';
+
 int asInt(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;
   if (v is int) return v;
@@ -130,12 +132,22 @@ class Section {
   final String name;
   final String branch;
   final int year;
+  final String description;
+  final String inviteCode;
+  final int memberCount;
+  final bool isMember;
+  final bool isAdmin;
 
   const Section({
     required this.id,
     required this.name,
     required this.branch,
     required this.year,
+    this.description = '',
+    this.inviteCode = '',
+    this.memberCount = 0,
+    this.isMember = false,
+    this.isAdmin = false,
   });
 
   factory Section.fromMap(Map<String, dynamic> m) => Section(
@@ -143,13 +155,31 @@ class Section {
         name: asString(m['name']),
         branch: asString(m['branch']),
         year: asInt(m['year']),
+        description: asString(m['description']),
+        inviteCode: asString(m['invite_code']),
+        memberCount: asInt(m['member_count']),
+        isMember: asBool(m['is_member']),
+        isAdmin: asBool(m['is_admin']),
       );
+
+  /// Shareable link. The join screen also accepts the bare [inviteCode].
+  String get inviteLink => '${SupabaseConfig.inviteBaseUrl}?code=$inviteCode';
+
+  String get subtitle {
+    final parts = [
+      if (branch.isNotEmpty) branch,
+      if (year > 0) 'Year $year',
+      if (memberCount > 0) '$memberCount member${memberCount == 1 ? '' : 's'}',
+    ];
+    return parts.join(' · ');
+  }
 }
 
 class TimetableEntry {
   final String id;
   final String? ownerId;
-  final int sectionId;
+  /// Null when the student has not joined a group: a personal timetable.
+  final int? sectionId;
   final String subject;
   final String topic;
   final int weekday;
@@ -181,7 +211,7 @@ class TimetableEntry {
   factory TimetableEntry.fromMap(Map<String, dynamic> m) => TimetableEntry(
         id: asString(m['id']),
         ownerId: m['owner_id'] == null ? null : asString(m['owner_id']),
-        sectionId: asInt(m['section_id']),
+        sectionId: m['section_id'] == null ? null : asInt(m['section_id']),
         subject: asString(m['subject']),
         topic: asString(m['topic']),
         weekday: asInt(m['weekday'], 1),
@@ -202,6 +232,7 @@ class Exam {
   final int startMin;
   final int durationMin;
   final String room;
+  final String? createdBy;
 
   const Exam({
     required this.id,
@@ -212,6 +243,7 @@ class Exam {
     required this.startMin,
     required this.durationMin,
     required this.room,
+    this.createdBy,
   });
 
   DateTime get startsAt =>
@@ -234,6 +266,7 @@ class Exam {
       startMin: startMin,
       durationMin: asInt(m['duration_min'], 120),
       room: asString(m['room']),
+      createdBy: m['created_by'] == null ? null : asString(m['created_by']),
     );
   }
 }
@@ -245,6 +278,7 @@ class Assignment {
   final String title;
   final String details;
   final DateTime dueAt;
+  final String? createdBy;
   bool submitted;
 
   Assignment({
@@ -254,6 +288,7 @@ class Assignment {
     required this.title,
     required this.details,
     required this.dueAt,
+    this.createdBy,
     this.submitted = false,
   });
 
@@ -269,6 +304,7 @@ class Assignment {
         title: asString(m['title']),
         details: asString(m['details']),
         dueAt: asDate(m['due_at']) ?? DateTime.now(),
+        createdBy: m['created_by'] == null ? null : asString(m['created_by']),
         submitted: submitted,
       );
 }

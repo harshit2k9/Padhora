@@ -57,7 +57,7 @@ flutter doctor
 ## 2. Create the backend (free, ~5 minutes)
 
 1. Sign up at **https://supabase.com** → **New project** (free plan, no card). Pick the region closest to your college.
-2. Open **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql), press **Run**. This creates every table, security policy, points trigger, the `materials` storage bucket and the 6 sample sections.
+2. Open **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql), press **Run**. This creates every table, security policy, points trigger, the `materials` storage bucket and the group functions. No groups are pre-seeded — a section admin creates the first one from inside the app (step 6).
 3. **Authentication → Sign In / Providers → Email**: turn **off** “Confirm email”.
    (With it on, students must click an emailed link before their first login — the app handles that message, but off is smoother for a campus launch.)
 4. **Project Settings → API Keys**: copy the **Project URL** and the **publishable** key (it starts with `sb_publishable_`).
@@ -126,16 +126,22 @@ flutter build windows --release
 
 The Android build is the one wired end-to-end here: exact-alarm notifications, adaptive launcher icons and the Android 12 splash theme. The iOS, web and desktop folders carry the Padhora icon, name and (on iOS) launch screen, but no device testing has been done on them — and `flutter_local_notifications` needs extra iOS/permission setup before alarms fire there.
 
-## 6. Make someone a section admin
+## 6. Create the first group
 
-Admins can publish section-wide timetable slots, exams and assignments (everyone in that section gets them plus a notification). Promote a student after they sign up:
+Sections are **not** picked during registration. Every student signs up with just name, email, password (and an optional referral code), then lands on **Find your group**.
+
+1. The class rep (or whoever runs the group) signs up and taps **Create a group** on that screen — name it (e.g. *CSE 3 · Section A*), pick branch and year. Creating it makes them its **section admin** and puts them in it.
+2. Tap **Your group** (or **More → Your group**) and press **Copy link** / **Copy code** to share the invite. Anyone signed in can paste that link or code on the same screen to join; the search box finds the group by name or branch too, but joining always needs the invite.
+3. The admin can press **Reset invite link** if a link leaks.
+
+Students who are not ready to join can press **Continue without a group** on that screen: they get the main tabs with a personal timetable and its alarms (slots stay private until they join a group), and **More → Your group** lets them join later. Exams, assignments and the group chat need a group. Section admins keep the shared timetable controls, and every member can add exams and assignments manually — editing/deleting is limited to whoever added the entry or the admin.
+
+To promote an existing member to admin (for example after the rep changes):
 
 ```sql
 -- Supabase → SQL Editor
 update public.profiles set role = 'admin' where email = 'class.rep@college.edu';
 ```
-
-They sign out / in and get the admin controls. To add or rename sections, edit the `public.sections` table — the signup screen reads it live.
 
 ---
 
@@ -147,10 +153,11 @@ They sign out / in and get the admin controls. To add or rename sections, edit t
 | Feasible timetable view | Week strip with per-day dots, a day timeline with time rails, a “week at a glance” overview and a “next up” card on Today. |
 | Points on completion | Complete a study block **+10**, a class **+8**, attendance **+5**, assignment on time **+25** (late **+5**), referral **+100 each**. Points are awarded by Postgres triggers, so a tampered client can't inflate them. |
 | Leaderboard | **Rank** tab: section / all sections, this week / all time, podium + your live rank. |
-| Intro + login/registration | 3-slide animated intro (shown once), then a login/register screen with section picker and referral field. |
+| Intro + login/registration | 3-slide animated intro (shown once), then a login/register screen with just name, email, password and referral field — no section asked. |
+| Groups, joined after signup | **Find your group** screen: search the directory, paste an invite link/code, or create a group (you become its section admin). **Continue without a group** skips it with a solo timetable; **More → Your group** joins later. **Copy link** / **Copy code** / **Reset invite link** live in **More → Your group**. |
 | Referrals | Every profile gets a code (`AARA3F21`). New signups with a code give **+100 to both**; the code is copied/shared from **More**. |
 | Alarms & push notifications | Local exact alarms for classes, study blocks, exams and assignment deadlines. In-app notification centre for section broadcasts (timetable/exam/assignment changes). |
-| Exam schedule | **More → Exam schedule**: next-exam countdown banner, upcoming/past tabs, room/hall/time, reminders 20 h and 2 h before. Admins publish for the whole section. |
+| Exam schedule | **More → Exam schedule**: next-exam countdown banner, upcoming/past tabs, room/hall/time, reminders 20 h and 2 h before. Any member can add an exam manually; the author or the section admin can edit/remove it. |
 | Group chat per section | **Section** tab: realtime chat (Supabase Realtime), file sharing for notes/PYQs (Storage, 15 MB per file), author names/colours, admin badge, day separators. |
 | Admin adds to timetable → everyone | Toggle **“Add for whole section”** in the new-slot sheet (admins only). The slot appears for every student in the section with a notification. |
 | Assignment reminders 24/12/6 h | When an assignment is added, three reminders are scheduled per student at −24 h, −12 h, −6 h; submitting marks it done and stops nothing else. |
@@ -174,7 +181,10 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 - **No notification on Android?** The first run asks for notification + exact-alarm permission. If you tapped “Don't allow”, enable it in Android Settings → Apps → Padhora → Notifications / Alarms & reminders. Some OEMs (Xiaomi, Oppo, Vivo) also need “Autostart” / battery “Unrestricted” for background alarms. **More → Alarms & permissions** re-requests and sends a test notification.
 - **Signup says “check your email”** → email confirmation is still on in Supabase (step 2.3).
 - **“You don't have permission for that action”** → you're not an admin for that section (step 6), or you changed sections.
-- **Sections list is empty on signup** → the SQL script wasn't fully run; re-run `supabase/schema.sql` (it's idempotent).
+- **“Find your group” shows nothing** → no group exists yet. Create one there (you become its admin), or ask the admin for their invite link. You can also press **Continue without a group** and join later from **More → Your group**. If the SQL script wasn't run past section 13, re-run `supabase/schema.sql` (it's idempotent).
+- **Solo timetable slot won't save** → the database predates personal slots; re-run `supabase/schema.sql` so `timetable.section_id` becomes optional (section 4).
+- **“That invite code does not match any group”** → codes are case-insensitive but must be current; ask the admin to re-copy the link after a reset.
+- **Older database already has sections** → the script backfills an invite code for each one, so members join via invite from then on.
 - **Exact alarms on Android 14+** → `SCHEDULE_EXACT_ALARM` is requested at runtime; without it the app falls back to inexact alarms (still fires, may be a few minutes late).
 - **Timezone** — the phone's timezone is used for the alarm wall-clock; the server only stores dates/times.
 

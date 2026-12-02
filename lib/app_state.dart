@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
 import 'models.dart';
@@ -26,6 +27,10 @@ class AppState extends ChangeNotifier {
 
   bool loading = true;
   bool busy = false;
+
+  /// True when a student without a group chose to keep using their own
+  /// timetable and alarms instead of landing on "find your group".
+  bool soloMode = false;
   String? error;
   int alarmsScheduled = 0;
 
@@ -39,7 +44,39 @@ class AppState extends ChangeNotifier {
   int get points => me?.points ?? 0;
   int get unread => notifications.where((n) => !n.isRead).length;
 
+  static const _soloPrefix = 'solo_mode_';
+
+  Future<void> _loadSoloMode() async {
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) {
+      soloMode = false;
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    soloMode = prefs.getBool('$_soloPrefix$uid') ?? false;
+  }
+
+  /// "Continue without a group": personal slots and their alarms still work.
+  Future<void> continueWithoutGroup() async {
+    if (soloMode) return;
+    soloMode = true;
+    notifyListeners();
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('$_soloPrefix$uid', true);
+  }
+
+  Future<void> _clearSoloMode() async {
+    soloMode = false;
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('$_soloPrefix$uid');
+  }
+
   Future<void> boot() async {
+    await _loadSoloMode();
     _authSub ??= client.auth.onAuthStateChange.listen((state) {
       if (state.event == sb.AuthChangeEvent.signedOut) {
         _reset();
@@ -58,6 +95,7 @@ class AppState extends ChangeNotifier {
   void _reset() {
     me = null;
     section = null;
+    soloMode = false;
     entries = [];
     exams = [];
     assignments = [];
@@ -113,8 +151,13 @@ class AppState extends ChangeNotifier {
     }
     me = Profile.fromMap(row);
 
-    final sectionRows = await client.from('sections').select().order('id');
-    sections = sectionRows.map((r) => Section.fromMap(r)).toList();
+    // The sections table is not readable (invite codes stay secret), so the
+    // directory function is the only way in. It returns your own group's
+    // invite code and leaves other groups' codes blank.
+    final sectionRows = await client.rpc('section_directory', params: {'p_query': ''});
+    sections = (sectionRows as List)
+        .map((r) => Section.fromMap(Map<String, dynamic>.from(r as Map)))
+        .toList();
     if (me!.sectionId != null) {
       try {
         section = sections.firstWhere((s) => s.id == me!.sectionId);
@@ -208,6 +251,7 @@ class AppState extends ChangeNotifier {
         email: email.trim(),
         password: password,
       );
+      await _loadSoloMode();
       await loadAll();
       return null;
     } catch (e) {
@@ -219,7 +263,6 @@ class AppState extends ChangeNotifier {
     required String name,
     required String email,
     required String password,
-    required int? sectionId,
     required String referralCode,
   }) async {
     try {
@@ -228,7 +271,6 @@ class AppState extends ChangeNotifier {
         password: password,
         data: {
           'name': name.trim(),
-          if (sectionId != null) 'section_id': sectionId,
           if (referralCode.trim().isNotEmpty)
             'referral_code': referralCode.trim().toUpperCase(),
         },
@@ -236,6 +278,7 @@ class AppState extends ChangeNotifier {
       if (res.session == null) {
         return 'Almost there! Confirm the link we emailed to ${email.trim()}, then sign in.';
       }
+      await _loadSoloMode();
       await loadAll();
       return null;
     } catch (e) {
@@ -326,10 +369,12 @@ class AppState extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
+      // A slot is shared only inside a group; without one it stays personal.
+      final shared = shareWithSection && me!.sectionId != null;
       final rows = weekdays
           .map((day) => {
-                'owner_id': shareWithSection ? null : me!.id,
-                'section_id': me!.sectionId ?? 1,
+                'owner_id': shared ? null : me!.id,
+                'section_id': me!.sectionId,
                 'subject': subject.trim(),
                 'topic': topic.trim(),
                 'weekday': day,
@@ -337,7 +382,7 @@ class AppState extends ChangeNotifier {
                 'end_min': endMin,
                 'kind': kind,
                 'room': room.trim(),
-                'is_shared': shareWithSection,
+                'is_shared': shared,
               })
           .toList();
       await client.from('timetable').insert(rows);
@@ -394,6 +439,11 @@ class AppState extends ChangeNotifier {
   }
 
   // -------------------------------------------------------------- exams
+  /// Any group member can add an exam manually; the author or the section
+  /// admin can edit or remove it later.
+  bool canManageExam(Exam exam) =>
+      me != null && (me!.isAdmin || exam.createdBy == me!.id);
+
   Future<void> addExam({
     required String subject,
     required String title,
@@ -414,6 +464,30 @@ class AppState extends ChangeNotifier {
       'room': room.trim(),
       'created_by': me!.id,
     });
+    await _loadEverything();
+    await _rescheduleAlarms();
+    notifyListeners();
+  }
+
+  Future<void> updateExam({
+    required String id,
+    required String subject,
+    required String title,
+    required DateTime date,
+    required int startMin,
+    required int durationMin,
+    required String room,
+  }) async {
+    if (me?.sectionId == null) return;
+    await client.from('exams').update({
+      'subject': subject.trim(),
+      'title': title.trim(),
+      'exam_date': dayKey(date),
+      'start_time':
+          '${(startMin ~/ 60).toString().padLeft(2, '0')}:${(startMin % 60).toString().padLeft(2, '0')}:00',
+      'duration_min': durationMin,
+      'room': room.trim(),
+    }).eq('id', id);
     await _loadEverything();
     await _rescheduleAlarms();
     notifyListeners();
@@ -495,10 +569,66 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ profile
-  Future<void> updateSection(int sectionId) async {
-    if (me == null) return;
-    await client.from('profiles').update({'section_id': sectionId}).eq('id', me!.id);
-    await loadAll();
+  // ---------------------------------------------------------------- groups
+  bool get hasGroup => me?.sectionId != null;
+
+  /// Community groups are created by a section admin; the creator becomes
+  /// the admin of the new group and everyone else joins by invite.
+  Future<String?> createSection({
+    required String name,
+    required String branch,
+    required int year,
+    String description = '',
+  }) async {
+    try {
+      await client.rpc('create_section', params: {
+        'p_name': name.trim(),
+        'p_branch': branch.trim(),
+        'p_year': year,
+        'p_description': description.trim(),
+      });
+      await loadAll();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    }
+  }
+
+  /// Accepts the invite code or the whole invite link.
+  Future<String?> joinSection(String codeOrLink) async {
+    if (codeOrLink.trim().isEmpty) return 'Enter the invite code first.';
+    busy = true;
+    notifyListeners();
+    try {
+      await client.rpc('join_section', params: {'p_code': codeOrLink.trim()});
+      await _clearSoloMode();
+      await loadAll();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<List<Section>> searchSections(String query) async {
+    final rows = await client.rpc('section_directory', params: {'p_query': query.trim()});
+    return (rows as List)
+        .map((r) => Section.fromMap(Map<String, dynamic>.from(r as Map)))
+        .toList();
+  }
+
+  Future<String?> regenerateInviteCode() async {
+    final id = me?.sectionId;
+    if (id == null) return 'Join a group first.';
+    try {
+      await client.rpc('regenerate_invite_code', params: {'p_section': id});
+      await loadAll();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    }
   }
 
   Future<void> updateName(String name) async {
@@ -518,6 +648,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final uid = client.auth.currentUser?.id;
+    if (uid != null) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('$_soloPrefix$uid');
+    }
     await client.auth.signOut();
     _reset();
   }
@@ -677,6 +812,9 @@ class AppState extends ChangeNotifier {
     }
     if (text.contains('row-level security')) {
       return 'You don\'t have permission for that action.';
+    }
+    if (text.contains('duplicate key')) {
+      return 'A group with that name already exists. Try another name.';
     }
     return text.replaceFirst('Exception: ', '');
   }

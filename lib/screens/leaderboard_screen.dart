@@ -20,7 +20,10 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     final state = HiveScope.of(context);
     if (!state.ready) return const Center(child: Loader());
 
-    final rows = state.leaderboard(sectionOnly: _sectionOnly, weekly: _weekly);
+    final inGroup = state.section != null;
+    // Without a group the class board is empty: rank with everyone instead.
+    final sectionOnly = _sectionOnly && inGroup;
+    final rows = state.leaderboard(sectionOnly: sectionOnly, weekly: _weekly);
     final top = rows.take(3).toList();
     final rest = rows.skip(3).toList();
     final myIndex = rows.indexWhere((r) => r.profile.id == state.me?.id);
@@ -48,22 +51,26 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               ),
               const SizedBox(height: 3),
               Text(
-                _sectionOnly
+                sectionOnly
                     ? '${state.section?.name ?? 'Your section'} · ranked by points'
-                    : 'All sections · ranked by points',
+                    : inGroup
+                        ? 'All sections · ranked by points'
+                        : 'No group yet · ranked with all students',
                 style: const TextStyle(color: Hive.muted, fontSize: 12.5),
               ),
               const SizedBox(height: 16),
               Row(
                 children: [
-                  Expanded(
-                    child: _Segmented(
-                      options: const ['My section', 'All'],
-                      selected: _sectionOnly ? 0 : 1,
-                      onChanged: (i) => setState(() => _sectionOnly = i == 0),
+                  if (inGroup) ...[
+                    Expanded(
+                      child: _Segmented(
+                        options: const ['My section', 'All'],
+                        selected: sectionOnly ? 0 : 1,
+                        onChanged: (i) => setState(() => _sectionOnly = i == 0),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
                     child: _Segmented(
                       options: const ['This week', 'All time'],
