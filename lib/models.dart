@@ -1,7 +1,5 @@
 import 'package:intl/intl.dart';
 
-import 'supabase_config.dart';
-
 int asInt(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;
   if (v is int) return v;
@@ -179,9 +177,6 @@ class Section {
         isMember: asBool(m['is_member']),
         isAdmin: asBool(m['is_admin']),
       );
-
-  /// Shareable link. The join screen also accepts the bare [inviteCode].
-  String get inviteLink => '${SupabaseConfig.inviteBaseUrl}?code=$inviteCode';
 
   String get subtitle {
     final parts = [

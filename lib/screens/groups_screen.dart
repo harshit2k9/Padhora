@@ -13,7 +13,7 @@ import '../widgets/common.dart';
 /// signing up: there is no section at registration any more, so they search
 /// for their group and join it with the invite code/link the section admin
 /// shared. Without [gate] it is opened from **More → Your group** to see the
-/// invite link and the member list.
+/// invite code and the member list.
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key, this.gate = false});
 
@@ -93,7 +93,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
   Future<void> _joinWithCode() async {
     FocusScope.of(context).unfocus();
     if (_code.text.trim().isEmpty) {
-      setState(() => _error = 'Paste the invite link or code your group admin sent.');
+      setState(() => _error = 'Paste the invite code your group admin sent.');
       return;
     }
     setState(() => _error = null);
@@ -112,7 +112,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Groups are invite-only. Paste the invite link or code from the section admin.',
+              'Groups are invite-only. Paste the invite code from the section admin.',
               style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
             ),
             const SizedBox(height: 14),
@@ -120,7 +120,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
               controller: controller,
               autofocus: true,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(hintText: 'Invite link or code'),
+              decoration: const InputDecoration(hintText: 'Invite code'),
             ),
           ],
         ),
@@ -147,7 +147,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Hive.surfaceHi,
-        title: const Text('Reset invite link?'),
+        title: const Text('Reset invite code?'),
         content: const Text(
           'The old link stops working immediately. Everyone already in the group stays in.',
           style: TextStyle(height: 1.5),
@@ -166,7 +166,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
     if (!mounted) return;
     showToast(
       context,
-      err ?? 'New invite link ready',
+      err ?? 'New invite code ready',
       isError: err != null,
     );
   }
@@ -208,8 +208,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         const SizedBox(height: 2),
                         Text(
                           inGroup
-                              ? 'Share the invite link so classmates can join.'
-                              : 'Groups are created by section admins, then joined with an invite link.',
+                              ? 'Share the invite code so classmates can join.'
+                              : 'Groups are created by section admins, then joined with an invite code.',
                           style: const TextStyle(color: Hive.muted, fontSize: 12, height: 1.4),
                         ),
                       ],
@@ -277,7 +277,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 18),
                       child: Text(
                         'No group matches “${_search.text.trim()}”. '
-                        'Ask your section admin for the invite link, or create the group yourself.',
+                        'Ask your section admin for the invite code, or create the group yourself.',
                         style: const TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.5),
                       ),
                     )
@@ -358,7 +358,7 @@ class _JoinWithCode extends StatelessWidget {
             textCapitalization: TextCapitalization.characters,
             style: const TextStyle(fontSize: 14),
             decoration: const InputDecoration(
-              hintText: 'Paste invite link or code',
+              hintText: 'Paste invite code',
               prefixIcon: Icon(Icons.vpn_key_outlined, size: 18, color: Hive.muted),
             ),
           ),
@@ -556,16 +556,6 @@ class _InviteCard extends StatelessWidget {
           Row(
             children: [
               _InviteAction(
-                icon: Icons.copy_rounded,
-                label: 'Copy link',
-                onTap: () async {
-                  await Clipboard.setData(ClipboardData(text: section.inviteLink));
-                  if (!context.mounted) return;
-                  showToast(context, 'Invite link copied');
-                },
-              ),
-              const SizedBox(width: 8),
-              _InviteAction(
                 icon: Icons.vpn_key_outlined,
                 label: 'Copy code',
                 onTap: () async {
@@ -577,12 +567,12 @@ class _InviteCard extends StatelessWidget {
               const SizedBox(width: 8),
               _InviteAction(
                 icon: Icons.ios_share,
-                label: 'Share',
+                label: 'Copy message',
                 onTap: () async {
                   await Clipboard.setData(
                     ClipboardData(
                       text: 'Join ${section.name} on Padhora — open the app, sign in, '
-                          'then use invite link ${section.inviteLink} (code $code).',
+                          'then choose "Find your group" and enter invite code $code.',
                     ),
                   );
                   if (!context.mounted) return;
@@ -600,7 +590,7 @@ class _InviteCard extends StatelessWidget {
                   Icon(Icons.refresh, size: 13, color: Hive.muted),
                   SizedBox(width: 6),
                   Text(
-                    'Reset invite link',
+                    'Reset invite code',
                     style: TextStyle(color: Hive.muted, fontSize: 11.5),
                   ),
                 ],
@@ -662,7 +652,7 @@ class _MemberList extends StatelessWidget {
         SectionLabel('Members · ${members.length}'),
         if (members.isEmpty)
           const Text(
-            'No one else has joined yet. Share the invite link to fill the group.',
+            'No one else has joined yet. Share the invite code to fill the group.',
             style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.5),
           )
         else
@@ -798,7 +788,7 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
       showToast(context, err, isError: true);
       return;
     }
-    showToast(context, '${_name.text.trim()} created — share its invite link');
+    showToast(context, '${_name.text.trim()} created — share its invite code');
     navigator.pop();
   }
 
@@ -829,7 +819,7 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
           ),
           const Text(
             'Groups are not part of registration — a section admin creates one here, '
-            'then shares its invite link so everyone else can join.',
+            'then shares its invite code so everyone else can join.',
             style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
           ),
           const SizedBox(height: 18),

@@ -213,7 +213,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 if (_isSignup)
                   const Center(
                     child: Text(
-                      'Next you will search for your group or join with an invite link — '
+                      'Next you will search for your group or join with an invite code — '
                       'no section needed to sign up.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Hive.muted, fontSize: 11.5, height: 1.5),
