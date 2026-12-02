@@ -131,7 +131,7 @@ class _ManageMembersScreenState extends State<ManageMembersScreen> {
         backgroundColor: Hive.surfaceHi,
         title: Text('Make ${member.name} the group owner?'),
         content: const Text(
-            'They become the primary admin and only they can transfer ownership or reset the invite link.'),
+            'They become the primary admin and only they can transfer ownership or reset the invite code.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Transfer')),

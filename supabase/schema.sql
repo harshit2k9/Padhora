@@ -1072,7 +1072,7 @@ begin
   select count(*) into v_count
     from public.submissions s
     join public.assignments a on a.id = s.assignment_id
-   where s.user_id = new.user_id and s.created_at <= a.due_at;
+   where s.user_id = new.user_id and s.submitted_at <= a.due_at;
   if v_count >= 10 then perform public.award_badge(new.user_id, 'assignments_10'); end if;
   return new;
 end $$;
@@ -1172,6 +1172,10 @@ begin
   values (v_uid, v_section, coalesce(nullif(btrim(p_label), ''), 'Semester'), v_snapshot)
   returning id into v_id;
 
+  -- Archiving clears the semester's rows but keeps lifetime points, so the
+  -- delete triggers below must not claw back awards that were already earned.
+  perform set_config('padhora.archiving', 'on', true);
+
   delete from public.attendance where user_id = v_uid;
   delete from public.timetable where owner_id = v_uid;
   if v_owner then
@@ -1215,3 +1219,60 @@ end $$;
 drop trigger if exists message_mention_notify on public.messages;
 create trigger message_mention_notify after insert on public.messages
   for each row execute function public.notify_message_mentions();
+
+-- ============================================================
+-- 22. Point reversals on delete
+--     Awards happen when a slot/assignment is completed, so deleting the
+--     completed row has to take the points back. Otherwise a student can
+--     finish a task, collect the points, delete it and repeat.
+-- ============================================================
+
+create or replace function public.on_timetable_delete()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_points int;
+begin
+  -- Semester archiving clears rows on purpose; lifetime points stay.
+  if coalesce(current_setting('padhora.archiving', true), '') = 'on' then
+    return old;
+  end if;
+
+  v_points := case when old.kind = 'study' then 10 else 8 end;
+
+  perform public.award_points(
+            c.user_id,
+            -(v_points * c.n),
+            'Removed a completed ' || coalesce(old.kind, 'study') || ' slot')
+    from (
+      select user_id, count(*)::int as n
+        from public.completions
+       where entry_id = old.id and done
+       group by user_id
+    ) c;
+  return old;
+end $$;
+
+drop trigger if exists timetable_delete_points on public.timetable;
+-- BEFORE DELETE sees the slot and its completions, so they can be reversed
+-- before the cascade removes the completion rows.
+create trigger timetable_delete_points before delete on public.timetable
+  for each row execute function public.on_timetable_delete();
+
+create or replace function public.on_assignment_delete()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(current_setting('padhora.archiving', true), '') = 'on' then
+    return old;
+  end if;
+
+  perform public.award_points(
+            s.user_id,
+            -case when s.submitted_at <= old.due_at then 25 else 5 end,
+            'Removed assignment · ' || old.subject)
+    from public.submissions s
+   where s.assignment_id = old.id;
+  return old;
+end $$;
+
+drop trigger if exists assignment_delete_points on public.assignments;
+create trigger assignment_delete_points before delete on public.assignments
+  for each row execute function public.on_assignment_delete();
