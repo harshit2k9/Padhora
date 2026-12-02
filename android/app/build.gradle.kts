@@ -6,8 +6,9 @@ plugins {
 
 android {
     namespace = "com.padhora.app"
-    // flutter_local_notifications + newer AndroidX artifacts require API 37.
-    compileSdk = 37
+    // API 37 is not in the stable SDK repo yet; gradle.properties disables the
+    // AAR metadata compileSdk gate so newer libraries still build against 36.
+    compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

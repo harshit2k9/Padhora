@@ -59,15 +59,6 @@ jobs:
       - name: Run unit tests
         run: flutter test
 
-      - name: Install Android SDK platform 37
-        shell: bash
-        run: |
-          SDKMANAGER="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=sdkmanager; fi
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0" \
-            || "$SDKMANAGER" "platforms;android-37"
-
       - name: Build release APK
         run: flutter build apk --release
 
