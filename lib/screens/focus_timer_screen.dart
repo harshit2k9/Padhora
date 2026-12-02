@@ -11,9 +11,11 @@ import '../widgets/common.dart';
 /// leaving the app pauses the timer, so the minutes logged are real focus
 /// minutes. Points are calculated by the database from those minutes.
 class FocusTimerScreen extends StatefulWidget {
-  const FocusTimerScreen({super.key, required this.entry});
+  const FocusTimerScreen({super.key, this.entry});
 
-  final TimetableEntry entry;
+  /// Optional timetable slot. When opened from the More menu there is no
+  /// slot, so the session is saved without one.
+  final TimetableEntry? entry;
 
   @override
   State<FocusTimerScreen> createState() => _FocusTimerScreenState();
@@ -114,6 +116,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     try {
       final points = await state.logFocusSession(
         entry: widget.entry,
+        subject: widget.entry?.subject ?? '',
         minutes: _focusedMinutes,
       );
       if (!mounted) return;
@@ -163,7 +166,9 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     width: 4,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: Hive.subjectColor(widget.entry.subject),
+                      color: widget.entry == null
+                          ? Hive.primary
+                          : Hive.subjectColor(widget.entry!.subject),
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
@@ -173,7 +178,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.entry.subject,
+                          widget.entry?.subject ?? 'Free focus session',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -181,10 +186,10 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        if (widget.entry.topic.isNotEmpty) ...[
+                        if ((widget.entry?.topic ?? '').isNotEmpty) ...[
                           const SizedBox(height: 2),
                           Text(
-                            widget.entry.topic,
+                            widget.entry!.topic,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -198,7 +203,9 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     ),
                   ),
                   Pill(
-                    label: weekdayNames[widget.entry.weekday - 1],
+                    label: widget.entry == null
+                        ? 'POMODORO'
+                        : weekdayNames[widget.entry!.weekday - 1],
                     color: Hive.muted,
                   ),
                 ],

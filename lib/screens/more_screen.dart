@@ -8,6 +8,7 @@ import '../widgets/common.dart';
 import 'assignments_screen.dart';
 import 'attendance_screen.dart';
 import 'exams_screen.dart';
+import 'focus_timer_screen.dart';
 import '../services/ics.dart';
 import 'archive_screen.dart';
 import 'doubts_screen.dart';
@@ -238,6 +239,13 @@ class MoreScreen extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             const SectionLabel('Tools'),
+            _MenuTile(
+              icon: Icons.timer_outlined,
+              color: Hive.primary,
+              title: 'Pomodoro focus timer',
+              subtitle: '25-minute focus blocks with 5-minute breaks',
+              onTap: () => _push(context, const FocusTimerScreen()),
+            ),
             _MenuTile(
               icon: Icons.search_rounded,
               color: Hive.primary,

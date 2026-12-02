@@ -704,14 +704,15 @@ class AppState extends ChangeNotifier {
   /// Saves a Pomodoro session. The database computes the points from the
   /// minutes (and caps the daily reward), so the client can't choose them.
   Future<int> logFocusSession({
-    required TimetableEntry entry,
+    TimetableEntry? entry,
+    String subject = '',
     required int minutes,
   }) async {
     if (me == null || minutes < 5) return 0;
     await client.from('focus_sessions').insert({
       'user_id': me!.id,
-      'entry_id': entry.id,
-      'subject': entry.subject,
+      if (entry != null) 'entry_id': entry.id,
+      'subject': entry?.subject ?? subject,
       'on_date': dayKey(DateTime.now()),
       'minutes': minutes,
     });
