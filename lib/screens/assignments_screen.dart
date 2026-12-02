@@ -15,13 +15,13 @@ class AssignmentsScreen extends StatelessWidget {
     final pending = state.pendingAssignments;
     final done = state.assignments.where((a) => a.submitted).toList()
       ..sort((a, b) => b.dueAt.compareTo(a.dueAt));
-    final isAdmin = state.me?.isAdmin ?? false;
+    final canAdd = state.me?.sectionId != null;
 
     return SubPage(
       title: 'Assignments',
-      subtitle: '${pending.length} pending · reminders at 24h, 12h and 6h',
+      subtitle: '${pending.length} pending · ${state.groupScopeLabel}',
       actions: [
-        if (isAdmin)
+        if (canAdd)
           IconButton(
             onPressed: () => showHiveSheet(context, const AddAssignmentSheet()),
             icon: const Icon(Icons.add_circle_outline, color: Hive.primary),
@@ -31,11 +31,12 @@ class AssignmentsScreen extends StatelessWidget {
         padding: EdgeInsets.zero,
         children: [
           if (pending.isEmpty)
-            const EmptyState(
+            EmptyState(
               icon: Icons.assignment_turned_in_outlined,
               title: 'Nothing pending',
-              message:
-                  'You are on top of it. New assignments from your section admin appear here with automatic reminders.',
+              message: canAdd
+                  ? 'You are on top of it. Add an assignment yourself with +, or wait for the ones your group posts — reminders are automatic.'
+                  : 'Join a group to see its assignments and reminders.',
             )
           else ...[
             const SectionLabel('Pending'),
@@ -104,6 +105,13 @@ class _AssignmentCardState extends State<_AssignmentCard> {
             Text(
               a.details,
               style: const TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.5),
+            ),
+          ],
+          if (state.groupNameFor(a.sectionId) != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              state.groupNameFor(a.sectionId)!,
+              style: const TextStyle(color: Hive.primary, fontSize: 10.5, fontWeight: FontWeight.w600),
             ),
           ],
           const SizedBox(height: 12),
@@ -177,6 +185,8 @@ class _SubmittedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
+    final groupName = state.groupNameFor(assignment.sectionId);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -202,7 +212,8 @@ class _SubmittedRow extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${assignment.subject} · ${assignment.isOverdue ? 'late' : 'on time'}',
+                  '${assignment.subject} · ${assignment.isOverdue ? 'late' : 'on time'}'
+                  '${groupName == null ? '' : ' · $groupName'}',
                   style: const TextStyle(fontSize: 10.5, color: Hive.muted),
                 ),
               ],
@@ -229,6 +240,13 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
   DateTime _due = DateTime.now().add(const Duration(days: 2));
   int _dueMin = 23 * 60;
   bool _saving = false;
+  int? _targetSectionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetSectionId = HiveScope.of(context).me?.sectionId;
+  }
 
   @override
   void dispose() {
@@ -252,9 +270,10 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
         title: _title.text,
         details: _details.text,
         dueAt: DateTime(_due.year, _due.month, _due.day, _dueMin ~/ 60, _dueMin % 60),
+        sectionId: _targetSectionId,
       );
       if (!mounted) return;
-      showToast(context, 'Assignment added for your section');
+      showToast(context, 'Assignment added for your group');
       navigator.pop();
     } catch (e) {
       if (!mounted) return;
@@ -289,7 +308,8 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
             ],
           ),
           const Text(
-            'Students get a reminder 24 hours, 12 hours and 6 hours before the deadline.',
+            'Everyone in your group sees it and gets a reminder 24 hours, 12 hours and '
+            '6 hours before the deadline.',
             style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
           ),
           const SizedBox(height: 18),
@@ -311,6 +331,27 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
               hintText: 'Details (optional)',
               alignLabelWithHint: true,
             ),
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final state = HiveScope.of(context);
+              final groups = state.myGroups.isNotEmpty
+                  ? state.myGroups
+                  : (state.section == null ? const <Section>[] : [state.section!]);
+              if (groups.length <= 1) return const SizedBox.shrink();
+              return DropdownButtonFormField<int>(
+                value: _targetSectionId,
+                decoration: const InputDecoration(labelText: 'Target group'),
+                items: groups
+                    .map((g) => DropdownMenuItem<int>(
+                          value: g.id,
+                          child: Text(g.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => _targetSectionId = v),
+              );
+            },
           ),
           const SizedBox(height: 18),
           const SectionLabel('Deadline'),

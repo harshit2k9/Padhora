@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:padhora/models.dart';
+import 'package:padhora/models_extra.dart';
 
 void main() {
   test('formats minutes into a 12-hour clock', () {
@@ -32,5 +33,54 @@ void main() {
   test('humanIn reads naturally', () {
     expect(humanIn(const Duration(hours: 30)), 'in 1d 6h');
     expect(humanIn(const Duration(minutes: -20)), '20m overdue');
+  });
+
+  test('startOfWeek lands on Monday at midnight', () {
+    final monday = startOfWeek(DateTime(2026, 12, 2, 15, 40)); // a Wednesday
+    expect(monday, DateTime(2026, 11, 30));
+    expect(monday.weekday, 1);
+    // A Monday is already the start of its own week.
+    expect(startOfWeek(DateTime(2026, 11, 30, 9)), DateTime(2026, 11, 30));
+  });
+
+  test('focus points mirror the database trigger', () {
+    expect(focusPointsFor(0), 0);
+    expect(focusPointsFor(4), 0);
+    expect(focusPointsFor(5), 2);
+    expect(focusPointsFor(25), 10);
+    expect(focusPointsFor(60), 24);
+  });
+
+  test('hoursLabel stays compact for stat tiles', () {
+    expect(hoursLabel(0), '0h');
+    expect(hoursLabel(45), '45m');
+    expect(hoursLabel(120), '2h');
+    expect(hoursLabel(150), '2.5h');
+  });
+
+  test('merged rows remember which group they came from', () {
+    final resource = ResourceItem.fromMap({
+      'id': 'r1',
+      'subject': 'DBMS',
+      'category': 'notes',
+      'title': 'Unit 3 notes',
+      'file_name': 'unit3.pdf',
+      'file_url': 'https://example.test/unit3.pdf',
+      'uploaded_by': 'u1',
+      'section_id': 7,
+    });
+    expect(resource.sectionId, 7);
+    expect(resource.label, 'Unit 3 notes');
+
+    final doubt = Doubt.fromMap({
+      'id': 'd1',
+      'user_id': 'u1',
+      'subject': 'OS',
+      'title': 'Deadlock?',
+      'body': 'Why does it happen?',
+      'section_id': 3,
+    }, const <String, Profile>{});
+    expect(doubt.sectionId, 3);
+    expect(doubt.isResolved, isFalse);
   });
 }

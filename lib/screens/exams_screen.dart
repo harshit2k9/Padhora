@@ -5,6 +5,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/subpage.dart';
+import 'revision_planner_screen.dart';
 
 class ExamsScreen extends StatefulWidget {
   const ExamsScreen({super.key});
@@ -30,12 +31,13 @@ class _ExamsScreenState extends State<ExamsScreen> {
       ..sort((a, b) => b.startsAt.compareTo(a.startsAt));
     final list = _showPast ? past : upcoming;
     final isAdmin = state.me?.isAdmin ?? false;
+    final canAdd = state.me?.sectionId != null;
 
     return SubPage(
       title: 'Exam schedule',
-      subtitle: state.section?.name,
+      subtitle: state.groupScopeLabel,
       actions: [
-        if (isAdmin)
+        if (canAdd)
           IconButton(
             onPressed: () => showHiveSheet(context, const AddExamSheet()),
             icon: const Icon(Icons.add_circle_outline, color: Hive.primary),
@@ -59,17 +61,25 @@ class _ExamsScreenState extends State<ExamsScreen> {
               title: _showPast ? 'No past exams yet' : 'No exams scheduled',
               message: _showPast
                   ? 'Exams you have written will show up here.'
-                  : isAdmin
-                      ? 'You are a section admin — tap + to publish the exam schedule for everyone.'
-                      : 'Your section admin has not published exams yet.',
+                  : !canAdd
+                      ? 'Join a group to see its exam schedule.'
+                      : isAdmin
+                          ? 'No exams yet. Tap + to publish the schedule for the whole group, '
+                              'or add your own from the same button.'
+                          : 'No exams yet. Tap + to add one manually for the group.',
             )
           else
             ...list.map(
               (exam) => _ExamCard(
                 exam: exam,
                 past: _showPast,
-                canDelete: isAdmin,
+                groupName: state.groupNameFor(exam.sectionId),
+                canManage: state.canManageExam(exam),
+                onEdit: () => showHiveSheet(context, AddExamSheet(exam: exam)),
                 onDelete: () => _delete(context, exam),
+                onRevise: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => RevisionPlannerScreen(exam: exam)),
+                ),
               ),
             ),
         ],
@@ -235,14 +245,20 @@ class _ExamCard extends StatelessWidget {
   const _ExamCard({
     required this.exam,
     required this.past,
-    required this.canDelete,
+    required this.canManage,
+    required this.onEdit,
     required this.onDelete,
+    required this.onRevise,
+    this.groupName,
   });
 
   final Exam exam;
   final bool past;
-  final bool canDelete;
+  final bool canManage;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onRevise;
+  final String? groupName;
 
   @override
   Widget build(BuildContext context) {
@@ -308,6 +324,13 @@ class _ExamCard extends StatelessWidget {
                     style: const TextStyle(color: Hive.muted, fontSize: 11.5),
                   ),
                 ],
+                if (groupName != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    groupName!,
+                    style: const TextStyle(color: Hive.primary, fontSize: 10.5, fontWeight: FontWeight.w600),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -337,6 +360,15 @@ class _ExamCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  onPressed: onRevise,
+                  tooltip: 'Revision planner',
+                  icon: const Icon(Icons.auto_awesome_outlined,
+                      size: 17, color: Hive.primary),
+                ),
                 Pill(
                   label: diff.inDays >= 1
                       ? '${diff.inDays}d'
@@ -345,12 +377,24 @@ class _ExamCard extends StatelessWidget {
                           : '${diff.inMinutes}m',
                   color: diff.inDays <= 2 ? Hive.pink : Hive.muted,
                 ),
-                if (canDelete)
-                  IconButton(
-                    onPressed: onDelete,
-                    padding: const EdgeInsets.only(top: 6),
-                    constraints: const BoxConstraints(),
-                    icon: const Icon(Icons.delete_outline, size: 17, color: Hive.muted),
+                if (canManage)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        onPressed: onEdit,
+                        padding: const EdgeInsets.only(top: 6),
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(Icons.edit_outlined, size: 16, color: Hive.muted),
+                      ),
+                      const SizedBox(width: 10),
+                      IconButton(
+                        onPressed: onDelete,
+                        padding: const EdgeInsets.only(top: 6),
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(Icons.delete_outline, size: 17, color: Hive.muted),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -361,7 +405,10 @@ class _ExamCard extends StatelessWidget {
 }
 
 class AddExamSheet extends StatefulWidget {
-  const AddExamSheet({super.key});
+  const AddExamSheet({super.key, this.exam});
+
+  /// Set to edit an existing exam; empty to add a new one.
+  final Exam? exam;
 
   @override
   State<AddExamSheet> createState() => _AddExamSheetState();
@@ -375,6 +422,26 @@ class _AddExamSheetState extends State<AddExamSheet> {
   int _startMin = 9 * 60 + 30;
   int _duration = 90;
   bool _saving = false;
+  int? _targetSectionId;
+
+  bool get _editing => widget.exam != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final exam = widget.exam;
+    if (exam != null) {
+      _subject.text = exam.subject;
+      _title.text = exam.title;
+      _room.text = exam.room;
+      _date = exam.date;
+      _startMin = exam.startMin;
+      _duration = exam.durationMin;
+      _targetSectionId = exam.sectionId;
+    } else {
+      _targetSectionId = HiveScope.of(context).me?.sectionId;
+    }
+  }
 
   @override
   void dispose() {
@@ -393,16 +460,32 @@ class _AddExamSheetState extends State<AddExamSheet> {
     final navigator = Navigator.of(context);
     setState(() => _saving = true);
     try {
-      await state.addExam(
-        subject: _subject.text,
-        title: _title.text,
-        date: _date,
-        startMin: _startMin,
-        durationMin: _duration,
-        room: _room.text,
-      );
+      if (_editing) {
+        await state.updateExam(
+          id: widget.exam!.id,
+          subject: _subject.text,
+          title: _title.text,
+          date: _date,
+          startMin: _startMin,
+          durationMin: _duration,
+          room: _room.text,
+        );
+      } else {
+        await state.addExam(
+          subject: _subject.text,
+          title: _title.text,
+          date: _date,
+          startMin: _startMin,
+          durationMin: _duration,
+          room: _room.text,
+          sectionId: _targetSectionId,
+        );
+      }
       if (!mounted) return;
-      showToast(context, 'Exam published to your section');
+      showToast(
+        context,
+        _editing ? 'Exam updated for your group' : 'Exam added for your group',
+      );
       navigator.pop();
     } catch (e) {
       if (!mounted) return;
@@ -424,10 +507,10 @@ class _AddExamSheetState extends State<AddExamSheet> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Schedule an exam',
-                  style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
+                  _editing ? 'Edit exam' : 'Schedule an exam',
+                  style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
                 ),
               ),
               IconButton(
@@ -436,9 +519,12 @@ class _AddExamSheetState extends State<AddExamSheet> {
               ),
             ],
           ),
-          const Text(
-            'Visible to every student in your section, with reminders 20 hours and 2 hours before.',
-            style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
+          Text(
+            _editing
+                ? 'Changes reach everyone in your group. Reminders move to the new date and time.'
+                : 'Visible to every member of your group, with reminders 20 hours and 2 hours '
+                    'before. Anyone in the group can add an exam, and edit the ones they added.',
+            style: const TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
           ),
           const SizedBox(height: 18),
           TextField(
@@ -455,6 +541,27 @@ class _AddExamSheetState extends State<AddExamSheet> {
           TextField(
             controller: _room,
             decoration: const InputDecoration(hintText: 'Room / hall'),
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final state = HiveScope.of(context);
+              final groups = state.myGroups.isNotEmpty
+                  ? state.myGroups
+                  : (state.section == null ? const <Section>[] : [state.section!]);
+              if (groups.length <= 1) return const SizedBox.shrink();
+              return DropdownButtonFormField<int>(
+                value: _targetSectionId,
+                decoration: const InputDecoration(labelText: 'Target group'),
+                items: groups
+                    .map((g) => DropdownMenuItem<int>(
+                          value: g.id,
+                          child: Text(g.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => _targetSectionId = v),
+              );
+            },
           ),
           const SizedBox(height: 18),
           const SectionLabel('Date'),
@@ -555,7 +662,7 @@ class _AddExamSheetState extends State<AddExamSheet> {
                             fontSize: 15,
                             color: Hive.text,
                           ),
-                          items: const [60, 90, 120, 180]
+                          items: ({60, 90, 120, 180, _duration}.toList()..sort())
                               .map(
                                 (m) => DropdownMenuItem(
                                   value: m,
@@ -581,7 +688,7 @@ class _AddExamSheetState extends State<AddExamSheet> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
                   )
-                : const Text('Publish exam'),
+                : Text(_editing ? 'Save changes' : 'Publish exam'),
           ),
         ],
       ),

@@ -69,6 +69,24 @@ DateTime nextOccurrence(int weekday, int startMin, {DateTime? from}) {
 String dayKey(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+/// Monday 00:00 of the week that contains [from] (defaults to now).
+DateTime startOfWeek([DateTime? from]) {
+  final d = from ?? DateTime.now();
+  final day = DateTime(d.year, d.month, d.day);
+  return day.subtract(Duration(days: day.weekday - 1));
+}
+
+/// Mirrors the database trigger: 2 points per 5 focused minutes.
+int focusPointsFor(int minutes) => (minutes ~/ 5) * 2;
+
+/// "45m", "2h", "2.5h" — compact enough for a stat tile.
+String hoursLabel(int minutes) {
+  if (minutes <= 0) return '0h';
+  if (minutes < 60) return '${minutes}m';
+  final h = minutes / 60;
+  return h == h.roundToDouble() ? '${h.toInt()}h' : '${h.toStringAsFixed(1)}h';
+}
+
 String prettyDate(DateTime d) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
@@ -130,12 +148,28 @@ class Section {
   final String name;
   final String branch;
   final int year;
+  final String description;
+  final String inviteCode;
+  final int memberCount;
+  final bool isMember;
+  final bool isAdmin;
+  /// Your role in this group, when you belong to it.
+  final String role;
+  /// True for the group whose timetable, chat and exams the app is showing.
+  final bool isActive;
 
   const Section({
     required this.id,
     required this.name,
     required this.branch,
     required this.year,
+    this.description = '',
+    this.inviteCode = '',
+    this.memberCount = 0,
+    this.isMember = false,
+    this.isAdmin = false,
+    this.role = 'student',
+    this.isActive = false,
   });
 
   factory Section.fromMap(Map<String, dynamic> m) => Section(
@@ -143,13 +177,30 @@ class Section {
         name: asString(m['name']),
         branch: asString(m['branch']),
         year: asInt(m['year']),
+        description: asString(m['description']),
+        inviteCode: asString(m['invite_code']),
+        memberCount: asInt(m['member_count']),
+        isMember: asBool(m['is_member']),
+        isAdmin: asBool(m['is_admin']),
+        role: asString(m['role'], 'student'),
+        isActive: asBool(m['is_active']),
       );
+
+  String get subtitle {
+    final parts = [
+      if (branch.isNotEmpty) branch,
+      if (year > 0) 'Year $year',
+      if (memberCount > 0) '$memberCount member${memberCount == 1 ? '' : 's'}',
+    ];
+    return parts.join(' · ');
+  }
 }
 
 class TimetableEntry {
   final String id;
   final String? ownerId;
-  final int sectionId;
+  /// Null when the student has not joined a group: a personal timetable.
+  final int? sectionId;
   final String subject;
   final String topic;
   final int weekday;
@@ -181,7 +232,7 @@ class TimetableEntry {
   factory TimetableEntry.fromMap(Map<String, dynamic> m) => TimetableEntry(
         id: asString(m['id']),
         ownerId: m['owner_id'] == null ? null : asString(m['owner_id']),
-        sectionId: asInt(m['section_id']),
+        sectionId: m['section_id'] == null ? null : asInt(m['section_id']),
         subject: asString(m['subject']),
         topic: asString(m['topic']),
         weekday: asInt(m['weekday'], 1),
@@ -202,6 +253,7 @@ class Exam {
   final int startMin;
   final int durationMin;
   final String room;
+  final String? createdBy;
 
   const Exam({
     required this.id,
@@ -212,6 +264,7 @@ class Exam {
     required this.startMin,
     required this.durationMin,
     required this.room,
+    this.createdBy,
   });
 
   DateTime get startsAt =>
@@ -234,6 +287,7 @@ class Exam {
       startMin: startMin,
       durationMin: asInt(m['duration_min'], 120),
       room: asString(m['room']),
+      createdBy: m['created_by'] == null ? null : asString(m['created_by']),
     );
   }
 }
@@ -245,6 +299,7 @@ class Assignment {
   final String title;
   final String details;
   final DateTime dueAt;
+  final String? createdBy;
   bool submitted;
 
   Assignment({
@@ -254,6 +309,7 @@ class Assignment {
     required this.title,
     required this.details,
     required this.dueAt,
+    this.createdBy,
     this.submitted = false,
   });
 
@@ -269,6 +325,7 @@ class Assignment {
         title: asString(m['title']),
         details: asString(m['details']),
         dueAt: asDate(m['due_at']) ?? DateTime.now(),
+        createdBy: m['created_by'] == null ? null : asString(m['created_by']),
         submitted: submitted,
       );
 }
@@ -298,6 +355,53 @@ class AttendanceRecord {
       status: asString(m['status'], 'present'),
     );
   }
+}
+
+class FocusSession {
+  final String id;
+  final String? entryId;
+  final String subject;
+  final DateTime date;
+  final int minutes;
+  final int points;
+  final DateTime createdAt;
+
+  const FocusSession({
+    required this.id,
+    required this.entryId,
+    required this.subject,
+    required this.date,
+    required this.minutes,
+    required this.points,
+    required this.createdAt,
+  });
+
+  factory FocusSession.fromMap(Map<String, dynamic> m) {
+    final raw = asString(m['on_date']);
+    final parts = raw.split('-');
+    return FocusSession(
+      id: asString(m['id']),
+      entryId: m['entry_id'] == null ? null : asString(m['entry_id']),
+      subject: asString(m['subject']),
+      date: parts.length == 3
+          ? DateTime(asInt(parts[0]), asInt(parts[1]), asInt(parts[2]))
+          : DateTime.now(),
+      minutes: asInt(m['minutes']),
+      points: asInt(m['points']),
+      createdAt: asDate(m['created_at']) ?? DateTime.now(),
+    );
+  }
+}
+
+/// Planned minutes from the timetable vs minutes actually focused, per subject.
+class SubjectHours {
+  final String subject;
+  final int plannedMinutes;
+  final int focusedMinutes;
+
+  const SubjectHours(this.subject, this.plannedMinutes, this.focusedMinutes);
+
+  int get totalMinutes => plannedMinutes + focusedMinutes;
 }
 
 class AttendanceSummary {
