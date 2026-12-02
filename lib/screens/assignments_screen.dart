@@ -107,6 +107,13 @@ class _AssignmentCardState extends State<_AssignmentCard> {
               style: const TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.5),
             ),
           ],
+          if (state.groupNameFor(a.sectionId) != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              state.groupNameFor(a.sectionId)!,
+              style: const TextStyle(color: Hive.primary, fontSize: 10.5, fontWeight: FontWeight.w600),
+            ),
+          ],
           const SizedBox(height: 12),
           Row(
             children: [
@@ -178,6 +185,8 @@ class _SubmittedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
+    final groupName = state.groupNameFor(assignment.sectionId);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -203,7 +212,8 @@ class _SubmittedRow extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${assignment.subject} · ${assignment.isOverdue ? 'late' : 'on time'}',
+                  '${assignment.subject} · ${assignment.isOverdue ? 'late' : 'on time'}'
+                  '${groupName == null ? '' : ' · $groupName'}',
                   style: const TextStyle(fontSize: 10.5, color: Hive.muted),
                 ),
               ],
@@ -230,6 +240,13 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
   DateTime _due = DateTime.now().add(const Duration(days: 2));
   int _dueMin = 23 * 60;
   bool _saving = false;
+  int? _targetSectionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetSectionId = HiveScope.of(context).me?.sectionId;
+  }
 
   @override
   void dispose() {
@@ -253,6 +270,7 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
         title: _title.text,
         details: _details.text,
         dueAt: DateTime(_due.year, _due.month, _due.day, _dueMin ~/ 60, _dueMin % 60),
+        sectionId: _targetSectionId,
       );
       if (!mounted) return;
       showToast(context, 'Assignment added for your group');
@@ -313,6 +331,27 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
               hintText: 'Details (optional)',
               alignLabelWithHint: true,
             ),
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final state = HiveScope.of(context);
+              final groups = state.myGroups.isNotEmpty
+                  ? state.myGroups
+                  : (state.section == null ? const <Section>[] : [state.section!]);
+              if (groups.length <= 1) return const SizedBox.shrink();
+              return DropdownButtonFormField<int>(
+                value: _targetSectionId,
+                decoration: const InputDecoration(labelText: 'Target group'),
+                items: groups
+                    .map((g) => DropdownMenuItem<int>(
+                          value: g.id,
+                          child: Text(g.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => _targetSectionId = v),
+              );
+            },
           ),
           const SizedBox(height: 18),
           const SectionLabel('Deadline'),

@@ -773,10 +773,11 @@ class AppState extends ChangeNotifier {
   }
 
   // -------------------------------------------------------------- exams
-  /// Any group member can add an exam manually; the author or the section
-  /// admin can edit or remove it later.
+  /// Any group member can add an exam manually; the author or an admin of the
+  /// group the exam belongs to can edit or remove it later.
   bool canManageExam(Exam exam) =>
-      me != null && (me!.isAdmin || exam.createdBy == me!.id);
+      me != null &&
+          (exam.createdBy == me!.id || isAdminOf(exam.sectionId));
 
   Future<void> addExam({
     required String subject,
@@ -785,10 +786,12 @@ class AppState extends ChangeNotifier {
     required int startMin,
     required int durationMin,
     required String room,
+    int? sectionId,
   }) async {
-    if (me?.sectionId == null) return;
+    final target = sectionId ?? me?.sectionId;
+    if (me == null || target == null) return;
     await client.from('exams').insert({
-      'section_id': me!.sectionId,
+      'section_id': target,
       'subject': subject.trim(),
       'title': title.trim(),
       'exam_date': dayKey(date),
@@ -840,10 +843,12 @@ class AppState extends ChangeNotifier {
     required String title,
     required String details,
     required DateTime dueAt,
+    int? sectionId,
   }) async {
-    if (me?.sectionId == null) return;
+    final target = sectionId ?? me?.sectionId;
+    if (me == null || target == null) return;
     await client.from('assignments').insert({
-      'section_id': me!.sectionId,
+      'section_id': target,
       'subject': subject.trim(),
       'title': title.trim(),
       'details': details.trim(),
@@ -1088,10 +1093,12 @@ class AppState extends ChangeNotifier {
     required String title,
     required String body,
     String? imageUrl,
+    int? sectionId,
   }) async {
-    if (me?.sectionId == null) return;
+    final target = sectionId ?? me?.sectionId;
+    if (me == null || target == null) return;
     await client.from('doubts').insert({
-      'section_id': me!.sectionId,
+      'section_id': target,
       'user_id': me!.id,
       'subject': subject.trim(),
       'title': title.trim(),
@@ -1120,7 +1127,8 @@ class AppState extends ChangeNotifier {
   }
 
   bool canAcceptAnswer(Doubt doubt) =>
-      me != null && (doubt.userId == me!.id || me!.isAdmin);
+      me != null &&
+          (doubt.userId == me!.id || isAdminOf(doubt.sectionId));
 
   // -------------------------------------------------------------- badges
   Future<void> _loadAchievements(String uid) async {
@@ -1391,6 +1399,14 @@ class AppState extends ChangeNotifier {
     final active = me?.sectionId;
     if (active != null) ids.add(active);
     return ids.toList()..sort();
+  }
+
+  /// True when the signed-in user is an admin of [sectionId] (possibly a
+  /// non-active group they belong to).
+  bool isAdminOf(int? sectionId) {
+    if (sectionId == null || me == null) return false;
+    if (sectionId == me!.sectionId && me!.isAdmin) return true;
+    return myGroups.any((g) => g.id == sectionId && g.isAdmin);
   }
 
   /// Name of the group a merged row came from, or null when it belongs to the
