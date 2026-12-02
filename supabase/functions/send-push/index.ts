@@ -141,9 +141,12 @@ Deno.serve(async (req) => {
             token,
             notification: { title: record.title, body: record.body },
             data: { link: record.link ?? "" },
+            // No channel_id: Padhora only creates channels for local alarms,
+            // so let FCM use the app's default channel instead of dropping the
+            // message for an unknown channel on Android 8+.
             android: {
               priority: "high",
-              notification: { channel_id: "padhora_default", sound: "default" },
+              notification: { sound: "default" },
             },
           },
         }),
