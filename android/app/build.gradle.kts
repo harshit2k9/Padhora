@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.padhora.app"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications + newer AndroidX artifacts require API 37.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
