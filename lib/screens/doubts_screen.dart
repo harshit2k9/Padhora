@@ -145,6 +145,7 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
     final title = TextEditingController();
     final body = TextEditingController();
     var imageUrl = '';
+    var targetSectionId = state.me?.sectionId;
     final created = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -171,6 +172,26 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
                   decoration: const InputDecoration(hintText: 'Explain what you tried'),
                 ),
                 const SizedBox(height: 10),
+                Builder(
+                  builder: (context) {
+                    final groups = state.myGroups.isNotEmpty
+                        ? state.myGroups
+                        : (state.section == null ? const <Section>[] : [state.section!]);
+                    if (groups.length <= 1) return const SizedBox.shrink();
+                    return DropdownButtonFormField<int>(
+                      value: targetSectionId,
+                      decoration: const InputDecoration(labelText: 'Target group'),
+                      items: groups
+                          .map((g) => DropdownMenuItem<int>(
+                                value: g.id,
+                                child: Text(g.name),
+                              ))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() => targetSectionId = v),
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
                 TextButton.icon(
                   onPressed: () async {
                     final picked = await FilePicker.pickFiles(type: FileType.image);
@@ -178,7 +199,7 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
                     if (file == null) return;
                     final imageBytes = await file.readAsBytes();
                     final path =
-                        'doubts/${state.me!.sectionId}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
+                        'doubts/${targetSectionId ?? state.me!.sectionId}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
                     try {
                       await state.client.storage.from('materials').uploadBinary(
                             path,
@@ -218,6 +239,7 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
         title: title.text,
         body: body.text,
         imageUrl: imageUrl.isEmpty ? null : imageUrl,
+        sectionId: targetSectionId,
       );
       if (context.mounted) showToast(context, 'Doubt posted');
     } catch (_) {
@@ -235,6 +257,8 @@ class _DoubtCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
+    final groupName = state.groupNameFor(doubt.sectionId);
     return HiveCard(
       onTap: onTap,
       child: Column(
@@ -266,6 +290,8 @@ class _DoubtCard extends StatelessWidget {
                 icon: Icons.forum_outlined,
               ),
               Pill(label: doubt.authorName, color: Hive.blue),
+              if (groupName != null)
+                Pill(label: groupName, color: Hive.primary),
             ],
           ),
         ],

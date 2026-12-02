@@ -73,6 +73,7 @@ class _ExamsScreenState extends State<ExamsScreen> {
               (exam) => _ExamCard(
                 exam: exam,
                 past: _showPast,
+                groupName: state.groupNameFor(exam.sectionId),
                 canManage: state.canManageExam(exam),
                 onEdit: () => showHiveSheet(context, AddExamSheet(exam: exam)),
                 onDelete: () => _delete(context, exam),
@@ -248,6 +249,7 @@ class _ExamCard extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onRevise,
+    this.groupName,
   });
 
   final Exam exam;
@@ -256,6 +258,7 @@ class _ExamCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onRevise;
+  final String? groupName;
 
   @override
   Widget build(BuildContext context) {
@@ -319,6 +322,13 @@ class _ExamCard extends StatelessWidget {
                   Text(
                     exam.title,
                     style: const TextStyle(color: Hive.muted, fontSize: 11.5),
+                  ),
+                ],
+                if (groupName != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    groupName!,
+                    style: const TextStyle(color: Hive.primary, fontSize: 10.5, fontWeight: FontWeight.w600),
                   ),
                 ],
                 const SizedBox(height: 6),
@@ -412,6 +422,7 @@ class _AddExamSheetState extends State<AddExamSheet> {
   int _startMin = 9 * 60 + 30;
   int _duration = 90;
   bool _saving = false;
+  int? _targetSectionId;
 
   bool get _editing => widget.exam != null;
 
@@ -426,6 +437,9 @@ class _AddExamSheetState extends State<AddExamSheet> {
       _date = exam.date;
       _startMin = exam.startMin;
       _duration = exam.durationMin;
+      _targetSectionId = exam.sectionId;
+    } else {
+      _targetSectionId = HiveScope.of(context).me?.sectionId;
     }
   }
 
@@ -464,6 +478,7 @@ class _AddExamSheetState extends State<AddExamSheet> {
           startMin: _startMin,
           durationMin: _duration,
           room: _room.text,
+          sectionId: _targetSectionId,
         );
       }
       if (!mounted) return;
@@ -526,6 +541,27 @@ class _AddExamSheetState extends State<AddExamSheet> {
           TextField(
             controller: _room,
             decoration: const InputDecoration(hintText: 'Room / hall'),
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final state = HiveScope.of(context);
+              final groups = state.myGroups.isNotEmpty
+                  ? state.myGroups
+                  : (state.section == null ? const <Section>[] : [state.section!]);
+              if (groups.length <= 1) return const SizedBox.shrink();
+              return DropdownButtonFormField<int>(
+                value: _targetSectionId,
+                decoration: const InputDecoration(labelText: 'Target group'),
+                items: groups
+                    .map((g) => DropdownMenuItem<int>(
+                          value: g.id,
+                          child: Text(g.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => _targetSectionId = v),
+              );
+            },
           ),
           const SizedBox(height: 18),
           const SectionLabel('Date'),
