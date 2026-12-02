@@ -19,7 +19,7 @@ class AssignmentsScreen extends StatelessWidget {
 
     return SubPage(
       title: 'Assignments',
-      subtitle: '${pending.length} pending · reminders at 24h, 12h and 6h',
+      subtitle: '${pending.length} pending · ${state.groupScopeLabel}',
       actions: [
         if (canAdd)
           IconButton(

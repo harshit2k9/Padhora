@@ -13,6 +13,9 @@ class ResourceItem {
   final String uploaderId;
   final int upvotes;
   final bool upvoted;
+  /// The group the file was shared in. Set when the list is merged from
+  /// several groups.
+  final int? sectionId;
   final DateTime createdAt;
 
   const ResourceItem({
@@ -26,6 +29,7 @@ class ResourceItem {
     required this.uploaderId,
     required this.upvotes,
     required this.upvoted,
+    this.sectionId,
     required this.createdAt,
   });
 
@@ -42,6 +46,7 @@ class ResourceItem {
             asString((m['profiles'] is Map ? (m['profiles'] as Map)['name'] : null), 'Classmate'),
         upvotes: asInt(m['upvotes']),
         upvoted: asBool(m['upvoted'], upvoted),
+        sectionId: m['section_id'] == null ? null : asInt(m['section_id']),
         createdAt: asDate(m['created_at']) ?? DateTime.now(),
       );
 
@@ -57,6 +62,8 @@ class Doubt {
   final String body;
   final String? imageUrl;
   final String? acceptedAnswerId;
+  /// The group the question was asked in (useful when boards are merged).
+  final int? sectionId;
   final DateTime createdAt;
 
   const Doubt({
@@ -68,6 +75,7 @@ class Doubt {
     required this.body,
     required this.imageUrl,
     required this.acceptedAnswerId,
+    this.sectionId,
     required this.createdAt,
   });
 
@@ -83,6 +91,7 @@ class Doubt {
         imageUrl: m['image_url'] == null ? null : asString(m['image_url']),
         acceptedAnswerId:
             m['accepted_answer_id'] == null ? null : asString(m['accepted_answer_id']),
+        sectionId: m['section_id'] == null ? null : asInt(m['section_id']),
         createdAt: asDate(m['created_at']) ?? DateTime.now(),
       );
 }

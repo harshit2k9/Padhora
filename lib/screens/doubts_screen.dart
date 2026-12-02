@@ -78,6 +78,13 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
                         prefixIcon: Icon(Icons.search_rounded, size: 20),
                       ),
                     ),
+                    if (state.groupIds.length > 1) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Questions from all ${state.groupIds.length} of your groups. New doubts go to ${state.section?.name ?? 'the open group'}.',
+                        style: const TextStyle(color: Hive.muted, fontSize: 10.5),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     SizedBox(
                       height: 32,

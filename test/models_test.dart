@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:padhora/models.dart';
+import 'package:padhora/models_extra.dart';
 
 void main() {
   test('formats minutes into a 12-hour clock', () {
@@ -55,5 +56,31 @@ void main() {
     expect(hoursLabel(45), '45m');
     expect(hoursLabel(120), '2h');
     expect(hoursLabel(150), '2.5h');
+  });
+
+  test('merged rows remember which group they came from', () {
+    final resource = ResourceItem.fromMap({
+      'id': 'r1',
+      'subject': 'DBMS',
+      'category': 'notes',
+      'title': 'Unit 3 notes',
+      'file_name': 'unit3.pdf',
+      'file_url': 'https://example.test/unit3.pdf',
+      'uploaded_by': 'u1',
+      'section_id': 7,
+    });
+    expect(resource.sectionId, 7);
+    expect(resource.label, 'Unit 3 notes');
+
+    final doubt = Doubt.fromMap({
+      'id': 'd1',
+      'user_id': 'u1',
+      'subject': 'OS',
+      'title': 'Deadlock?',
+      'body': 'Why does it happen?',
+      'section_id': 3,
+    }, const <String, Profile>{});
+    expect(doubt.sectionId, 3);
+    expect(doubt.isResolved, isFalse);
   });
 }

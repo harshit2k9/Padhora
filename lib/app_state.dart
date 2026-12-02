@@ -247,10 +247,16 @@ class AppState extends ChangeNotifier {
     // Offline-first: paint the last known data immediately, then refresh.
     await _hydrateCache();
 
+    // Merged view: your personal slots plus every shared slot from all the
+    // groups you belong to (the database policies from schema section 24
+    // allow reading each of them).
+    final scopeIds = groupIds;
     final entryRows = await client
         .from('timetable')
         .select()
-        .or('owner_id.eq.$uid${mySection == null ? '' : ',and(is_shared.eq.true,section_id.eq.$mySection)'}')
+        .or(scopeIds.isEmpty
+            ? 'owner_id.eq.$uid'
+            : 'owner_id.eq.$uid,and(is_shared.eq.true,section_id.in.(${scopeIds.join(',')}))')
         .order('weekday')
         .order('start_min');
     entries = entryRows.map((r) => TimetableEntry.fromMap(r)).toList();
@@ -283,18 +289,18 @@ class AppState extends ChangeNotifier {
       focusSessions = [];
     }
 
-    if (mySection != null) {
+    if (scopeIds.isNotEmpty) {
       final examRows = await client
           .from('exams')
           .select()
-          .eq('section_id', mySection)
+          .inFilter('section_id', scopeIds)
           .order('exam_date');
       exams = examRows.map((r) => Exam.fromMap(r)).toList();
 
       final assignmentRows = await client
           .from('assignments')
           .select()
-          .eq('section_id', mySection)
+          .inFilter('section_id', scopeIds)
           .order('due_at');
       final submissionRows =
           await client.from('submissions').select('assignment_id').eq('user_id', uid);
@@ -353,8 +359,8 @@ class AppState extends ChangeNotifier {
       pointsByDay = {};
     }
 
-    await _loadResources(uid);
-    await _loadDoubts(uid, mySection);
+    await _loadResources(uid, scopeIds);
+    await _loadDoubts(uid, scopeIds);
     await _loadAchievements(uid);
     await _loadExamTopics(uid);
     await _loadArchives(uid);
@@ -425,6 +431,7 @@ class AppState extends ChangeNotifier {
                   'file_url': r.fileUrl,
                   'uploaded_by': r.uploaderId,
                   'upvotes': r.upvotes,
+                  'section_id': r.sectionId,
                   'created_at': r.createdAt.toUtc().toIso8601String(),
                 })
             .toList());
@@ -944,9 +951,8 @@ class AppState extends ChangeNotifier {
       .toList();
 
   // ------------------------------------------------------------ resources
-  Future<void> _loadResources(String uid) async {
-    final sectionId = me?.sectionId;
-    if (sectionId == null) {
+  Future<void> _loadResources(String uid, List<int> sectionIds) async {
+    if (sectionIds.isEmpty) {
       resources = [];
       return;
     }
@@ -954,7 +960,7 @@ class AppState extends ChangeNotifier {
       final rows = await client
           .from('resources')
           .select('*, profiles(name)')
-          .eq('section_id', sectionId)
+          .inFilter('section_id', sectionIds)
           .order('created_at', ascending: false);
       final votes = await client
           .from('resource_upvotes')
@@ -972,7 +978,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> loadResources() async {
     if (me == null) return;
-    await _loadResources(me!.id);
+    await _loadResources(me!.id, groupIds);
     notifyListeners();
   }
 
@@ -1032,8 +1038,8 @@ class AppState extends ChangeNotifier {
   }
 
   // --------------------------------------------------------------- doubts
-  Future<void> _loadDoubts(String uid, int? sectionId) async {
-    if (sectionId == null) {
+  Future<void> _loadDoubts(String uid, List<int> sectionIds) async {
+    if (sectionIds.isEmpty) {
       doubts = [];
       answersByDoubt = {};
       return;
@@ -1042,7 +1048,7 @@ class AppState extends ChangeNotifier {
       final rows = await client
           .from('doubts')
           .select()
-          .eq('section_id', sectionId)
+          .inFilter('section_id', sectionIds)
           .order('created_at', ascending: false)
           .limit(100);
       final peopleById = {for (final p in people) p.id: p};
@@ -1071,7 +1077,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadDoubts() async {
-    await _loadDoubts(me?.id ?? '', me?.sectionId);
+    await _loadDoubts(me?.id ?? '', groupIds);
     notifyListeners();
   }
 
@@ -1377,6 +1383,32 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------ profile
   // ---------------------------------------------------------------- groups
   bool get hasGroup => me?.sectionId != null;
+
+  /// Every group the student belongs to. The active group is always included,
+  /// so an older database without section_memberships still works.
+  List<int> get groupIds {
+    final ids = <int>{...myGroups.map((g) => g.id)};
+    final active = me?.sectionId;
+    if (active != null) ids.add(active);
+    return ids.toList()..sort();
+  }
+
+  /// Name of the group a merged row came from, or null when it belongs to the
+  /// group that is currently open.
+  String? groupNameFor(int? sectionId) {
+    if (sectionId == null || sectionId == me?.sectionId) return null;
+    for (final group in myGroups) {
+      if (group.id == sectionId) return group.name;
+    }
+    return null;
+  }
+
+  /// Header line for the merged screens. Chat is intentionally not merged.
+  String get groupScopeLabel {
+    final count = groupIds.length;
+    if (count <= 1) return section?.name ?? 'No group yet';
+    return 'All $count groups · chat: ${section?.name ?? '—'}';
+  }
 
   /// Community groups are created by a section admin; the creator becomes
   /// the admin of the new group and everyone else joins by invite.
