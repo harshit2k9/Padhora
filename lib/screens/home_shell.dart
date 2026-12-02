@@ -6,6 +6,7 @@ import 'chat_screen.dart';
 import 'leaderboard_screen.dart';
 import 'more_screen.dart';
 import 'schedule_screen.dart';
+import 'stats_screen.dart';
 import 'today_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -25,6 +26,7 @@ class _HomeShellState extends State<HomeShell> {
       const TodayScreen(),
       const ScheduleScreen(),
       const ChatScreen(),
+      const StatsScreen(),
       const LeaderboardScreen(),
       const MoreScreen(),
     ];
@@ -65,18 +67,25 @@ class _HomeShellState extends State<HomeShell> {
                   badge: state.messages.isEmpty ? null : null,
                 ),
                 _NavItem(
+                  icon: Icons.insights_outlined,
+                  activeIcon: Icons.insights_rounded,
+                  label: 'Stats',
+                  active: _index == 3,
+                  onTap: () => setState(() => _index = 3),
+                ),
+                _NavItem(
                   icon: Icons.leaderboard_outlined,
                   activeIcon: Icons.leaderboard,
                   label: 'Rank',
-                  active: _index == 3,
-                  onTap: () => setState(() => _index = 3),
+                  active: _index == 4,
+                  onTap: () => setState(() => _index = 4),
                 ),
                 _NavItem(
                   icon: Icons.person_outline,
                   activeIcon: Icons.person,
                   label: 'More',
-                  active: _index == 4,
-                  onTap: () => setState(() => _index = 4),
+                  active: _index == 5,
+                  onTap: () => setState(() => _index = 5),
                   badge: state.unread,
                 ),
               ],

@@ -5,6 +5,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/subpage.dart';
+import 'revision_planner_screen.dart';
 
 class ExamsScreen extends StatefulWidget {
   const ExamsScreen({super.key});
@@ -75,6 +76,9 @@ class _ExamsScreenState extends State<ExamsScreen> {
                 canManage: state.canManageExam(exam),
                 onEdit: () => showHiveSheet(context, AddExamSheet(exam: exam)),
                 onDelete: () => _delete(context, exam),
+                onRevise: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => RevisionPlannerScreen(exam: exam)),
+                ),
               ),
             ),
         ],
@@ -243,6 +247,7 @@ class _ExamCard extends StatelessWidget {
     required this.canManage,
     required this.onEdit,
     required this.onDelete,
+    required this.onRevise,
   });
 
   final Exam exam;
@@ -250,6 +255,7 @@ class _ExamCard extends StatelessWidget {
   final bool canManage;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onRevise;
 
   @override
   Widget build(BuildContext context) {
@@ -344,6 +350,15 @@ class _ExamCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  onPressed: onRevise,
+                  tooltip: 'Revision planner',
+                  icon: const Icon(Icons.auto_awesome_outlined,
+                      size: 17, color: Hive.primary),
+                ),
                 Pill(
                   label: diff.inDays >= 1
                       ? '${diff.inDays}d'

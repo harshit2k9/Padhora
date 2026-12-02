@@ -4,7 +4,7 @@
 
 <img src="docs/branding/preview.png" alt="Padhora logo, launcher icons and splash screen" width="720">
 
-Students plan topic-wise/subject-wise study slots, and the alarms are created automatically. They earn points for showing up, compete on a section leaderboard, chat with their own section, get exam dates and assignment reminders, and track attendance.
+Students plan topic-wise/subject-wise study slots, and the alarms are created automatically. They earn points for showing up, compete on a section leaderboard, chat with their own section, share notes and PYQs, ask and answer doubts, get exam dates and assignment reminders, and track attendance. A stats tab turns all of it into streaks, planned-vs-completed hours and badges, and the app keeps working offline with cached data and a replay queue.
 
 ---
 
@@ -14,12 +14,21 @@ This is a standard Flutter project — the repo root is the app root, with every
 
 ```
 lib/                     all app code
-  main.dart              app entry, splash, auth gate
+  main.dart              app entry, splash, auth gate, push deep links
   supabase_config.dart   ← put your project URL + publishable key here
-  app_state.dart         data layer + points/leaderboard/streak logic
+  models.dart            timetable/exam/assignment/attendance models
+  models_extra.dart      resources, doubts, badges, topics, archives, search
+  app_state.dart         data layer, points/leaderboard/streak, offline sync
   services/alarms.dart   exact-alarm scheduler (OS notifications)
+  services/ics.dart      RFC 5545 calendar export + share sheet
+  services/revision.dart exam revision scheduler (pure Dart)
+  services/local_cache.dart  sqflite mirror + offline write queue
+  services/push.dart     FCM registration and notification taps
+  services/home_widget_sync.dart  home-screen widget data + background action
   screens/               onboarding, auth, today, schedule, chat, rank,
-                         exams, assignments, attendance, notifications, more
+                         stats, resources, doubts, exams, revision planner,
+                         assignments, attendance, focus timer, search,
+                         manage members, semester archive, notifications, more
   widgets/               shared UI
 test/                    unit tests (models, clock formatting, attendance)
 assets/branding/         logo.png — the mark shown in-app
@@ -134,14 +143,53 @@ Sections are **not** picked during registration. Every student signs up with jus
 2. Tap **Your group** (or **More → Your group**) and press **Copy link** / **Copy code** to share the invite. Anyone signed in can paste that link or code on the same screen to join; the search box finds the group by name or branch too, but joining always needs the invite.
 3. The admin can press **Reset invite link** if a link leaks.
 
-Students who are not ready to join can press **Continue without a group** on that screen: they get the main tabs with a personal timetable and its alarms (slots stay private until they join a group), and **More → Your group** lets them join later. Exams, assignments and the group chat need a group. Section admins keep the shared timetable controls, and every member can add exams and assignments manually — editing/deleting is limited to whoever added the entry or the admin.
+Students who are not ready to join can press **Continue without a group** on that screen: they get the main tabs with a personal timetable and its alarms (slots stay private until they join a group), and **More → Your group** lets them join later. Exams, assignments, resources, doubts and the group chat need a group. Section admins keep the shared timetable controls, and every member can add exams and assignments manually — editing/deleting is limited to whoever added the entry or the admin.
 
-To promote an existing member to admin (for example after the rep changes):
+### Admin tools
+
+Section admins get **More → Manage members**: promote or demote co-admins, remove a member (they keep their personal timetable and can rejoin with a fresh invite), and transfer primary ownership. These run through `SECURITY DEFINER` RPCs (`section_members`, `set_member_role`, `remove_section_member`, `transfer_section_ownership`), so the rules are enforced by Postgres, not the app.
+
+You can still bootstrap an admin from SQL (for example after the rep changes):
 
 ```sql
 -- Supabase → SQL Editor
 update public.profiles set role = 'admin' where email = 'class.rep@college.edu';
 ```
+
+---
+
+## 7. Optional: real push notifications (FCM)
+
+Local alarms work with no setup. Real push (delivered while the app is closed) needs Firebase:
+
+1. Create a Firebase project and add an **Android** app with the package name `com.padhora.app`.
+2. Download `google-services.json` into **`android/app/`** (it is git-ignored — never commit it).
+3. Apply the Gradle plugin in `android/settings.gradle.kts` and `android/app/build.gradle.kts`:
+
+```kotlin
+// settings.gradle.kts
+id("com.google.gms.google-services") version "4.4.2" apply false
+
+// android/app/build.gradle.kts (plugins block)
+id("com.google.gms.google-services")
+```
+
+4. Add the service-account JSON from **Firebase → Project settings → Service accounts → Generate new private key** as Edge Function secrets and deploy:
+
+```bash
+supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)" \
+                     FCM_PROJECT_ID=your-firebase-project-id \
+                     PUSH_WEBHOOK_SECRET=any-long-random-string
+supabase functions deploy send-push --no-verify-jwt
+```
+
+5. In **Supabase → Database → Webhooks**, create a webhook on `public.notifications` for `INSERT` pointing at the function URL, with header `x-webhook-secret: <the secret above>`.
+
+Without these steps the app still runs: `PushService` catches the missing Firebase config and simply does not register a token.
+
+## 8. Android home-screen widget
+
+The widget source is native (`TodayWidgetProvider.kt`, `res/layout/today_widget.xml`, `res/xml/today_widget_info.xml`) and already registered in `AndroidManifest.xml`. Add it from the launcher's widget picker. The Flutter side refreshes it after every load (`services/home_widget_sync.dart`), and the **Mark present** button calls the background Dart callback to write today's attendance.
 
 ---
 
@@ -151,7 +199,20 @@ update public.profiles set role = 'admin' where email = 'class.rep@college.edu';
 |---|---|
 | Topic/subject-wise schedule + automatic alarms | Add a slot in **Schedule**. Study block → alarm at start; class → alarm 30 min before **and** at start. Alarms are real OS notifications (`flutter_local_notifications`, exact alarms, survive reboot) and are rescheduled for 3 weeks ahead every time the timetable changes. |
 | Feasible timetable view | Week strip with per-day dots, a day timeline with time rails, a “week at a glance” overview and a “next up” card on Today. |
-| Points on completion | Complete a study block **+10**, a class **+8**, attendance **+5**, assignment on time **+25** (late **+5**), referral **+100 each**. Points are awarded by Postgres triggers, so a tampered client can't inflate them. |
+| Points on completion | Complete a study block **+10**, a class **+8**, attendance **+5**, assignment on time **+25** (late **+5**), referral **+100 each**, focused time **+2 per 5 minutes** (max 4 rewarded hours a day). Points are awarded by Postgres triggers, so a tampered client can't inflate them. |
+| Pomodoro focus timer per slot | Tap the timer icon on any timetable slot: 25-minute focus blocks with 5-minute breaks. The timer pauses itself when you leave the app, so only foreground time counts. Saving a session of 5+ minutes stores the real focused minutes, and the database trigger turns them into points. |
+| Stats tab | **Stats** tab: current/longest streak, a 12-week activity calendar, this week vs last week points, your section's weekly average, planned vs completed hours per subject, and unlocked/locked badges. |
+| Auto attendance + 75% warning | When a `kind = class` slot ends, **Today** asks Present/Absent in one tap and the database awards the +5 only on that confirmation (re-toggling can't farm points). A banner warns when a subject drops below 75%. |
+| ICS calendar export | **More → Export to Calendar (.ics)** writes a valid RFC 5545 file with your weekly classes/study blocks (RRULE) and upcoming exams, then opens the native share sheet. |
+| Section resources | **More → Resources** with Notes / PYQs / Syllabus tabs, subject filters, search, upvotes and file upload to the existing `materials` bucket (15 MB per file). |
+| Doubts Q&A | **More → Doubts**: ask by subject (optional image), answer classmates, and let the asker or a section admin pin an **Accepted Answer**. The author is notified in-app. |
+| Global search | Search icon on Today or **More → Search everything**: one query across timetable, exams, assignments, chat, resources and doubts, grouped by category. |
+| Achievement badges | `badges` + `user_badges` with triggers for a 7-day streak, 100% subject attendance (min 10 classes), 10 on-time assignments and a top-3 weekly rank. Shown on the profile and Stats. |
+| Offline-first | `timetable`, `exams`, `assignments`, `attendance` and `resources` are mirrored in SQLite, so a cold start paints cached data immediately. Writes that fail offline are queued and replayed when connectivity returns. |
+| Push notifications | FCM tokens are stored in `user_push_tokens` (private by RLS). The `send-push` Edge Function sends notifications on section broadcasts, exams/assignments, mentions and accepted answers; taps deep-link into Doubts or Notifications. |
+| Exam revision planner | On an exam, open the planner (sparkle icon), paste the syllabus (one topic per line), and generate 45-minute study slots in your free windows before the exam — alarms included. |
+| Semester rollover | **More → Semester archive** snapshots the active timetable, exams, assignments and attendance, then clears them. Points, badges and profile survive; past semesters stay as read-only history. |
+| Android home widget | A native widget shows today's next class/study block and a one-tap **Mark present** action that writes attendance in the background even when the app is closed. |
 | Leaderboard | **Rank** tab: section / all sections, this week / all time, podium + your live rank. |
 | Intro + login/registration | 3-slide animated intro (shown once), then a login/register screen with just name, email, password and referral field — no section asked. |
 | Groups, joined after signup | **Find your group** screen: search the directory, paste an invite link/code, or create a group (you become its section admin). **Continue without a group** skips it with a solo timetable; **More → Your group** joins later. **Copy link** / **Copy code** / **Reset invite link** live in **More → Your group**. |
@@ -169,6 +230,7 @@ update public.profiles set role = 'admin' where email = 'class.rep@college.edu';
 ## How the “no server” part works
 
 - **Database, auth, storage, realtime chat, leaderboard, notifications**: Supabase free tier (500 MB database, 1 GB files, 50k monthly users, no card).
+- **Push delivery**: an optional Supabase Edge Function (`supabase/functions/send-push`) relays new `notifications` rows to FCM. It needs a Firebase service account; local alarms still cover the no-Firebase case.
 - **Alarms and assignment/class reminders**: generated **on the device** from your timetable — they need no backend and fire with the app closed or offline.
 - **Points**: computed by database triggers (`completions`, `attendance`, `submissions`, referrals), with RLS so a student can only write their own rows and a trigger stops anyone editing their own points or role.
 
@@ -183,15 +245,23 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 - **“You don't have permission for that action”** → you're not an admin for that section (step 6), or you changed sections.
 - **“Find your group” shows nothing** → no group exists yet. Create one there (you become its admin), or ask the admin for their invite link. You can also press **Continue without a group** and join later from **More → Your group**. If the SQL script wasn't run past section 13, re-run `supabase/schema.sql` (it's idempotent).
 - **Solo timetable slot won't save** → the database predates personal slots; re-run `supabase/schema.sql` so `timetable.section_id` becomes optional (section 4).
+- **Focus timer says it could not save, or stats are empty** → the database predates focus sessions; re-run `supabase/schema.sql` (it's idempotent) so section 6b adds `focus_sessions`. The app keeps working until then, it just has no focus history.
 - **“That invite code does not match any group”** → codes are case-insensitive but must be current; ask the admin to re-copy the link after a reset.
+- **Nobody can see Resources / Doubts / badges / stats** → the database predates those tables. Re-run the whole of `supabase/schema.sql` (sections 14–21 are new and idempotent).
+- **Attendance saves but points don't move** → re-run the schema; the new triggers (`attendance_confirm_points`, badge triggers) live there.
+- **Push notifications never arrive** → Firebase is not configured or the webhook is missing. Check `google-services.json`, the function secrets and the `notifications` webhook (section 7).
+- **Widget says “No upcoming slot”** → open Padhora once after installing; the widget is filled on load. On some launchers re-add the widget after reinstalling.
+- **Offline queue not flushing** → the queue replays on the next connectivity change or app start. If a write keeps failing it is usually a permission error rather than the network; pull to refresh to see the real message.
 - **Older database already has sections** → the script backfills an invite code for each one, so members join via invite from then on.
 - **Exact alarms on Android 14+** → `SCHEDULE_EXACT_ALARM` is requested at runtime; without it the app falls back to inexact alarms (still fires, may be a few minutes late).
 - **Timezone** — the phone's timezone is used for the alarm wall-clock; the server only stores dates/times.
 
 ## What was verified here
 
-- `flutter analyze` → **0 errors, 0 warnings** (only style infos).
-- `flutter test` → 4/4 model/date/attendance unit tests pass.
+- `flutter analyze` → **0 errors, 0 warnings** (only style/deprecation infos).
+- `flutter test` → 10/10 unit tests pass (models, dates, attendance, focus points, ICS export, revision planner).
+- The **entire** `supabase/schema.sql` was run twice against an embedded Postgres (proving the re-run is clean), then exercised: 22/22 checks for invite groups, resources + upvote counting, doubts + accepted-answer notifications, admin RPCs, pending→present attendance points, all badge triggers, push-token privacy and semester archiving.
+- **Not verified:** no APK was built and no device/emulator run happened here. The timer, stats, resources, doubts, search, archive, widget and FCM flows have not been seen on screen, and FCM delivery requires the Firebase setup above.
 - Launcher icon (legacy square + round + Android 8 adaptive foreground/background) and the launch/splash screen were generated and checked as PNGs; they have **not** been seen on a real launcher or device.
 - The Android manifest, Gradle desugaring and notification receivers are configured exactly as `flutter_local_notifications` v23 documents.
 - **Not verified:** no APK was built and no device/emulator run in this environment, and the app has not been exercised against a live Supabase project. Expect to run `flutter pub get` and `flutter build apk` locally; anything device-specific (alarm delivery, realtime chat) needs a real run.

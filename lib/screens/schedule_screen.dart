@@ -5,6 +5,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/entry_tile.dart';
 import 'add_entry_sheet.dart';
+import 'focus_timer_screen.dart';
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({super.key});
@@ -113,6 +114,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   done: state.isCompleted(entry),
                   busy: state.busy,
                   onToggle: () => _toggle(context, entry),
+                  onFocus: () => _startFocus(context, entry),
                   onDelete: () => _confirmDelete(context, entry),
                 ),
               ),
@@ -161,6 +163,18 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     } catch (_) {
       if (!context.mounted) return;
       showToast(context, 'Could not update. Try again.', isError: true);
+    }
+  }
+
+  Future<void> _startFocus(BuildContext context, TimetableEntry entry) async {
+    final points = await Navigator.of(context).push<int>(
+      MaterialPageRoute(builder: (_) => FocusTimerScreen(entry: entry)),
+    );
+    if (!context.mounted || points == null) return;
+    if (points > 0) {
+      showToast(context, 'Focus saved · +$points points');
+    } else {
+      showToast(context, 'Session saved. Your daily focus reward is maxed out.');
     }
   }
 

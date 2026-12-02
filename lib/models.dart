@@ -71,6 +71,24 @@ DateTime nextOccurrence(int weekday, int startMin, {DateTime? from}) {
 String dayKey(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+/// Monday 00:00 of the week that contains [from] (defaults to now).
+DateTime startOfWeek([DateTime? from]) {
+  final d = from ?? DateTime.now();
+  final day = DateTime(d.year, d.month, d.day);
+  return day.subtract(Duration(days: day.weekday - 1));
+}
+
+/// Mirrors the database trigger: 2 points per 5 focused minutes.
+int focusPointsFor(int minutes) => (minutes ~/ 5) * 2;
+
+/// "45m", "2h", "2.5h" — compact enough for a stat tile.
+String hoursLabel(int minutes) {
+  if (minutes <= 0) return '0h';
+  if (minutes < 60) return '${minutes}m';
+  final h = minutes / 60;
+  return h == h.roundToDouble() ? '${h.toInt()}h' : '${h.toStringAsFixed(1)}h';
+}
+
 String prettyDate(DateTime d) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
@@ -334,6 +352,53 @@ class AttendanceRecord {
       status: asString(m['status'], 'present'),
     );
   }
+}
+
+class FocusSession {
+  final String id;
+  final String? entryId;
+  final String subject;
+  final DateTime date;
+  final int minutes;
+  final int points;
+  final DateTime createdAt;
+
+  const FocusSession({
+    required this.id,
+    required this.entryId,
+    required this.subject,
+    required this.date,
+    required this.minutes,
+    required this.points,
+    required this.createdAt,
+  });
+
+  factory FocusSession.fromMap(Map<String, dynamic> m) {
+    final raw = asString(m['on_date']);
+    final parts = raw.split('-');
+    return FocusSession(
+      id: asString(m['id']),
+      entryId: m['entry_id'] == null ? null : asString(m['entry_id']),
+      subject: asString(m['subject']),
+      date: parts.length == 3
+          ? DateTime(asInt(parts[0]), asInt(parts[1]), asInt(parts[2]))
+          : DateTime.now(),
+      minutes: asInt(m['minutes']),
+      points: asInt(m['points']),
+      createdAt: asDate(m['created_at']) ?? DateTime.now(),
+    );
+  }
+}
+
+/// Planned minutes from the timetable vs minutes actually focused, per subject.
+class SubjectHours {
+  final String subject;
+  final int plannedMinutes;
+  final int focusedMinutes;
+
+  const SubjectHours(this.subject, this.plannedMinutes, this.focusedMinutes);
+
+  int get totalMinutes => plannedMinutes + focusedMinutes;
 }
 
 class AttendanceSummary {

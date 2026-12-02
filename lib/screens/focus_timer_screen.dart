@@ -1,0 +1,339 @@
+import 'dart:async';
+import 'dart:ui' show FontFeature;
+
+import 'package:flutter/material.dart';
+
+import '../models.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
+
+/// 25-minute focus blocks with 5-minute breaks. Only foreground time counts:
+/// leaving the app pauses the timer, so the minutes logged are real focus
+/// minutes. Points are calculated by the database from those minutes.
+class FocusTimerScreen extends StatefulWidget {
+  const FocusTimerScreen({super.key, required this.entry});
+
+  final TimetableEntry entry;
+
+  @override
+  State<FocusTimerScreen> createState() => _FocusTimerScreenState();
+}
+
+class _FocusTimerScreenState extends State<FocusTimerScreen>
+    with WidgetsBindingObserver {
+  static const _focusSeconds = 25 * 60;
+  static const _breakSeconds = 5 * 60;
+  static const _minSavedMinutes = 5;
+
+  Timer? _ticker;
+  int _secondsLeft = _focusSeconds;
+  int _focusedSeconds = 0;
+  bool _running = false;
+  bool _onBreak = false;
+  bool _saving = false;
+  bool _pausedBySystem = false;
+
+  int get _focusedMinutes => _focusedSeconds ~/ 60;
+  bool get _canSave => _focusedMinutes >= _minSavedMinutes;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _running) {
+      _pause();
+      _pausedBySystem = true;
+    } else if (state == AppLifecycleState.resumed && _pausedBySystem) {
+      _pausedBySystem = false;
+      if (mounted) showToast(context, 'Timer paused while you were away');
+    }
+  }
+
+  void _start() {
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    setState(() => _running = true);
+  }
+
+  void _pause() {
+    _ticker?.cancel();
+    _ticker = null;
+    if (mounted) setState(() => _running = false);
+  }
+
+  void _toggle() => _running ? _pause() : _start();
+
+  void _reset() {
+    _pause();
+    setState(() {
+      _focusedSeconds = 0;
+      _secondsLeft = _focusSeconds;
+      _onBreak = false;
+    });
+  }
+
+  void _tick() {
+    if (_secondsLeft > 1) {
+      setState(() {
+        _secondsLeft--;
+        if (!_onBreak) _focusedSeconds++;
+      });
+      return;
+    }
+    final finishedBreak = _onBreak;
+    setState(() {
+      _onBreak = !_onBreak;
+      _secondsLeft = _onBreak ? _breakSeconds : _focusSeconds;
+    });
+    if (mounted) {
+      showToast(
+        context,
+        finishedBreak
+            ? 'Break over · back to focus'
+            : 'Block done · take a 5 min break',
+      );
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_canSave || _saving) return;
+    final state = HiveScope.of(context);
+    _pause();
+    setState(() => _saving = true);
+    try {
+      final points = await state.logFocusSession(
+        entry: widget.entry,
+        minutes: _focusedMinutes,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(points);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showToast(
+        context,
+        'Could not save the session. Re-run supabase/schema.sql for focus sessions.',
+        isError: true,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = _onBreak ? Hive.mint : Hive.primary;
+    final total = _onBreak ? _breakSeconds : _focusSeconds;
+    final progress = ((total - _secondsLeft) / total * 100).round();
+    final minutes = _secondsLeft ~/ 60;
+    final seconds = _secondsLeft % 60;
+    final clock =
+        '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+
+    return Scaffold(
+      backgroundColor: Hive.bg,
+      appBar: AppBar(
+        title: const Text('Focus session'),
+        leading: IconButton(
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () {
+            _pause();
+            Navigator.of(context).pop();
+          },
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: kPage.copyWith(top: 8, bottom: 28),
+          children: [
+            HiveCard(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Hive.subjectColor(widget.entry.subject),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.entry.subject,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (widget.entry.topic.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.entry.topic,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Hive.muted,
+                              fontSize: 11.5,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Pill(
+                    label: weekdayNames[widget.entry.weekday - 1],
+                    color: Hive.muted,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 26),
+            Center(
+              child: ProgressRing(
+                percent: progress,
+                size: 248,
+                stroke: 12,
+                color: accent,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _onBreak ? 'BREAK' : 'FOCUS',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 2.2,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      clock,
+                      style: const TextStyle(
+                        fontSize: 46,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -1.4,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${_focusedMinutes} min focused',
+                      style: const TextStyle(color: Hive.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            HiveCard(
+              color: Hive.mint.withValues(alpha: 0.07),
+              borderColor: Hive.mint.withValues(alpha: 0.28),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  const Icon(Icons.bolt_rounded, color: Hive.mint, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _canSave
+                          ? 'Saving now earns +${focusPointsFor(_focusedMinutes)} points. '
+                              'The award is capped at 4 focused hours a day.'
+                          : 'Focus for ${_minSavedMinutes - _focusedMinutes} more '
+                              'minute${_minSavedMinutes - _focusedMinutes == 1 ? '' : 's'} to save this session.',
+                      style: const TextStyle(fontSize: 11.5, height: 1.45, color: Hive.muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                _RoundButton(
+                  icon: Icons.refresh_rounded,
+                  onTap: _focusedSeconds == 0 && !_running ? null : _reset,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _saving ? null : _toggle,
+                    icon: Icon(_running ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                    label: Text(_running ? 'Pause' : 'Start'),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                _RoundButton(
+                  icon: Icons.check_rounded,
+                  highlight: _canSave,
+                  onTap: _canSave && !_saving ? _save : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'The timer pauses when you leave the app, so only time spent '
+              'with Padhora open is counted.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({
+    required this.icon,
+    required this.onTap,
+    this.highlight = false,
+  });
+
+  final IconData icon;
+  final VoidCallback? onTap;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final color = !enabled
+        ? Hive.line
+        : highlight
+            ? Hive.mint
+            : Hive.text;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 54,
+        height: 54,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: highlight && enabled ? Hive.mint.withValues(alpha: 0.14) : Hive.surface,
+          border: Border.all(
+            color: highlight && enabled ? Hive.mint.withValues(alpha: 0.5) : Hive.line,
+          ),
+        ),
+        child: Icon(icon, size: 24, color: color),
+      ),
+    );
+  }
+}

@@ -46,3 +46,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local credentials — never commit
+android/app/google-services.json
+supabase/functions/.env
+supabase/functions/.env.local
