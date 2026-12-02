@@ -205,7 +205,7 @@ class MoreScreen extends StatelessWidget {
               color: Hive.blue,
               title: 'Resources',
               subtitle: state.hasGroup
-                  ? 'Notes, PYQs and syllabus shared by your section'
+                  ? 'Notes, PYQs and syllabus from all your groups'
                   : 'Join a group to share notes and PYQs',
               onTap: () => _push(context, const ResourcesScreen()),
             ),
@@ -215,7 +215,7 @@ class MoreScreen extends StatelessWidget {
               title: 'Doubts',
               subtitle: state.hasGroup
                   ? (state.doubts.isEmpty
-                      ? 'Ask your section a question'
+                      ? 'Ask any of your groups a question'
                       : '${state.doubts.where((d) => d.isResolved).length} solved · ${state.doubts.length} total')
                   : 'Join a group to ask and answer doubts',
               onTap: () => _push(context, const DoubtsScreen()),

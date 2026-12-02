@@ -1643,3 +1643,204 @@ begin
      and new.body ilike '%@' || split_part(p.name, ' ', 1) || '%';
   return new;
 end $$;
+
+-- ============================================================
+-- 24. Merged view across every group you belong to
+--     Shared timetable slots, exams, assignments, resources,
+--     upvotes and doubts are read from all your groups instead
+--     of only the active one. The active group still decides
+--     where new items are created and which chat is open.
+-- ============================================================
+create or replace function public.my_section_role(p_section int)
+returns text language sql stable security definer set search_path = public as $$
+  select role from public.section_memberships
+   where user_id = auth.uid() and section_id = p_section;
+$$;
+grant execute on function public.my_section_role(int) to authenticated;
+
+-- Shared timetable slots from every group; personal slots stay personal.
+drop policy if exists "timetable_read" on public.timetable;
+create policy "timetable_read" on public.timetable
+  for select to authenticated using (
+    owner_id = auth.uid()
+    or (is_shared = true and public.is_section_member(section_id))
+  );
+
+drop policy if exists "timetable_insert" on public.timetable;
+create policy "timetable_insert" on public.timetable
+  for insert to authenticated with check (
+    (is_shared = false and owner_id = auth.uid()
+      and section_id is not distinct from public.my_section())
+    or (is_shared = true and public.is_section_member(section_id)
+      and public.my_section_role(section_id) = 'admin')
+  );
+
+drop policy if exists "timetable_update" on public.timetable;
+create policy "timetable_update" on public.timetable
+  for update to authenticated using (
+    owner_id = auth.uid()
+    or (is_shared = true and public.my_section_role(section_id) = 'admin')
+  );
+
+drop policy if exists "timetable_delete" on public.timetable;
+create policy "timetable_delete" on public.timetable
+  for delete to authenticated using (
+    owner_id = auth.uid()
+    or (is_shared = true and public.my_section_role(section_id) = 'admin')
+  );
+
+-- Exams from every group; the author or that group's admin may change one.
+drop policy if exists "exams_read" on public.exams;
+create policy "exams_read" on public.exams
+  for select to authenticated using (public.is_section_member(section_id));
+
+drop policy if exists "exams_write" on public.exams;
+create policy "exams_write" on public.exams for insert to authenticated
+  with check (public.is_section_member(section_id));
+
+drop policy if exists "exams_update" on public.exams;
+create policy "exams_update" on public.exams for update to authenticated
+  using (public.is_section_member(section_id)
+    and (created_by = auth.uid() or public.my_section_role(section_id) = 'admin'))
+  with check (public.is_section_member(section_id)
+    and (created_by = auth.uid() or public.my_section_role(section_id) = 'admin'));
+
+drop policy if exists "exams_delete" on public.exams;
+create policy "exams_delete" on public.exams for delete to authenticated
+  using (public.is_section_member(section_id)
+    and (created_by = auth.uid() or public.my_section_role(section_id) = 'admin'));
+
+-- Assignments from every group.
+drop policy if exists "assignments_read" on public.assignments;
+create policy "assignments_read" on public.assignments
+  for select to authenticated using (public.is_section_member(section_id));
+
+drop policy if exists "assignments_write" on public.assignments;
+create policy "assignments_write" on public.assignments for insert to authenticated
+  with check (public.is_section_member(section_id));
+
+drop policy if exists "assignments_update" on public.assignments;
+create policy "assignments_update" on public.assignments for update to authenticated
+  using (public.is_section_member(section_id)
+    and (created_by = auth.uid() or public.my_section_role(section_id) = 'admin'))
+  with check (public.is_section_member(section_id)
+    and (created_by = auth.uid() or public.my_section_role(section_id) = 'admin'));
+
+drop policy if exists "assignments_delete" on public.assignments;
+create policy "assignments_delete" on public.assignments for delete to authenticated
+  using (public.is_section_member(section_id)
+    and (created_by = auth.uid() or public.my_section_role(section_id) = 'admin'));
+
+-- Resources and their upvotes from every group.
+drop policy if exists "resources_read" on public.resources;
+create policy "resources_read" on public.resources
+  for select to authenticated using (public.is_section_member(section_id));
+
+drop policy if exists "resources_insert" on public.resources;
+create policy "resources_insert" on public.resources
+  for insert to authenticated with check (
+    public.is_section_member(section_id) and uploaded_by = auth.uid()
+  );
+
+drop policy if exists "resources_delete" on public.resources;
+create policy "resources_delete" on public.resources
+  for delete to authenticated using (
+    uploaded_by = auth.uid()
+    or public.my_section_role(section_id) = 'admin'
+  );
+
+drop policy if exists "resource_upvotes_read" on public.resource_upvotes;
+create policy "resource_upvotes_read" on public.resource_upvotes
+  for select to authenticated using (
+    exists (select 1 from public.resources r
+             where r.id = resource_id and public.is_section_member(r.section_id))
+  );
+
+drop policy if exists "resource_upvotes_write" on public.resource_upvotes;
+create policy "resource_upvotes_write" on public.resource_upvotes
+  for insert to authenticated with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.resources r
+                 where r.id = resource_id and public.is_section_member(r.section_id))
+  );
+
+drop policy if exists "resource_upvotes_delete" on public.resource_upvotes;
+create policy "resource_upvotes_delete" on public.resource_upvotes
+  for delete to authenticated using (user_id = auth.uid());
+
+-- Doubts and answers from every group.
+drop policy if exists "doubts_read" on public.doubts;
+create policy "doubts_read" on public.doubts
+  for select to authenticated using (public.is_section_member(section_id));
+
+drop policy if exists "doubts_insert" on public.doubts;
+create policy "doubts_insert" on public.doubts
+  for insert to authenticated with check (
+    public.is_section_member(section_id) and user_id = auth.uid()
+  );
+
+drop policy if exists "doubts_update" on public.doubts;
+create policy "doubts_update" on public.doubts
+  for update to authenticated using (
+    public.is_section_member(section_id)
+    and (user_id = auth.uid() or public.my_section_role(section_id) = 'admin')
+  ) with check (public.is_section_member(section_id));
+
+drop policy if exists "doubts_delete" on public.doubts;
+create policy "doubts_delete" on public.doubts
+  for delete to authenticated using (
+    user_id = auth.uid()
+    or public.my_section_role(section_id) = 'admin'
+  );
+
+drop policy if exists "doubt_answers_read" on public.doubt_answers;
+create policy "doubt_answers_read" on public.doubt_answers
+  for select to authenticated using (
+    exists (select 1 from public.doubts d
+             where d.id = doubt_id and public.is_section_member(d.section_id))
+  );
+
+drop policy if exists "doubt_answers_insert" on public.doubt_answers;
+create policy "doubt_answers_insert" on public.doubt_answers
+  for insert to authenticated with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.doubts d
+                 where d.id = doubt_id and public.is_section_member(d.section_id))
+  );
+
+drop policy if exists "doubt_answers_delete" on public.doubt_answers;
+create policy "doubt_answers_delete" on public.doubt_answers
+  for delete to authenticated using (
+    user_id = auth.uid()
+    or exists (select 1 from public.doubts d
+                where d.id = doubt_id
+                  and public.my_section_role(d.section_id) = 'admin')
+  );
+
+-- Accepting an answer must respect the role in the doubt's own group.
+create or replace function public.accept_doubt_answer(p_doubt uuid, p_answer uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_author uuid; v_section int; v_answer_author uuid; v_title text;
+begin
+  select user_id, section_id, title into v_author, v_section, v_title
+    from public.doubts where id = p_doubt;
+  if v_author is null then raise exception 'Doubt not found'; end if;
+  if v_author <> auth.uid()
+     and coalesce(public.my_section_role(v_section), '') <> 'admin' then
+    raise exception 'Only the author or a section admin can accept an answer';
+  end if;
+  if not exists (select 1 from public.doubt_answers where id = p_answer and doubt_id = p_doubt) then
+    raise exception 'That answer does not belong to this doubt';
+  end if;
+  update public.doubts set accepted_answer_id = p_answer where id = p_doubt;
+  select user_id into v_answer_author from public.doubt_answers where id = p_answer;
+  if v_answer_author is not null and v_answer_author <> auth.uid() then
+    insert into public.notifications (user_id, title, body, kind, link)
+    values (v_answer_author, 'Your answer was accepted', left(coalesce(v_title, ''), 120),
+            'doubt', 'doubt:' || p_doubt);
+  end if;
+end $$;
+grant execute on function public.accept_doubt_answer(uuid, uuid) to authenticated;
+
+-- Chat stays per active group on purpose: messages_read / messages_insert
+-- still use my_section(), so only the open group's conversation is loaded.

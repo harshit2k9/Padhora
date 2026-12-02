@@ -35,7 +35,7 @@ class _ExamsScreenState extends State<ExamsScreen> {
 
     return SubPage(
       title: 'Exam schedule',
-      subtitle: state.section?.name,
+      subtitle: state.groupScopeLabel,
       actions: [
         if (canAdd)
           IconButton(

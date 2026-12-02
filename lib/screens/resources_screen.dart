@@ -77,6 +77,13 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
                       selected: _category,
                       onSelect: (c) => setState(() => _category = c),
                     ),
+                    if (state.groupIds.length > 1) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Showing files from all ${state.groupIds.length} of your groups.',
+                        style: const TextStyle(color: Hive.muted, fontSize: 10.5),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     TextField(
                       onChanged: (v) => setState(() => _query = v),
@@ -129,6 +136,7 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
                     else
                       ...items.map((r) => _ResourceTile(
                             item: r,
+                            groupName: state.groupNameFor(r.sectionId),
                             onUpvote: () async {
                               await state.toggleResourceUpvote(r);
                             },
@@ -252,9 +260,14 @@ class _CategoryTabs extends StatelessWidget {
 }
 
 class _ResourceTile extends StatelessWidget {
-  const _ResourceTile({required this.item, required this.onUpvote});
+  const _ResourceTile({
+    required this.item,
+    required this.onUpvote,
+    this.groupName,
+  });
 
   final ResourceItem item;
+  final String? groupName;
   final Future<void> Function() onUpvote;
 
   @override
@@ -287,7 +300,9 @@ class _ResourceTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${item.subject} · ${item.uploaderName} · ${prettyDate(item.createdAt)}',
+                  '${item.subject} · ${item.uploaderName}'
+                  '${groupName == null ? '' : ' · $groupName'}'
+                  ' · ${prettyDate(item.createdAt)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: Hive.muted, fontSize: 10.5),

@@ -59,7 +59,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        state.section?.name ?? 'No section selected',
+                        state.groupScopeLabel,
                         style: const TextStyle(color: Hive.muted, fontSize: 12.5),
                       ),
                     ],
