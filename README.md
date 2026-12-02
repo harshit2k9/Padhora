@@ -151,14 +151,14 @@ The Android build is the one wired end-to-end here: exact-alarm notifications, a
 Sections are **not** picked during registration. Every student signs up with just name, email, password (and an optional referral code), then lands on **Find your group**.
 
 1. The class rep (or whoever runs the group) signs up and taps **Create a group** on that screen — name it (e.g. *CSE 3 · Section A*), pick branch and year. Creating it makes them its **section admin** and puts them in it.
-2. Tap **Your group** (or **More → Your group**) and press **Copy link** / **Copy code** to share the invite. Anyone signed in can paste that link or code on the same screen to join; the search box finds the group by name or branch too, but joining always needs the invite.
+2. Tap **Your group** (or **More → Your group**) and press **Copy code** / **Copy message** to share the invite. Anyone signed in can paste that code on the same screen to join; the search box finds the group by name or branch too, but joining always needs the invite. Joining a second group adds it to **Your groups** — it does not take you out of the first one.
 3. The admin can press **Reset invite code** if a code leaks.
 
 Students who are not ready to join can press **Continue without a group** on that screen: they get the main tabs with a personal timetable and its alarms (slots stay private until they join a group), and **More → Your group** lets them join later. Exams, assignments, resources, doubts and the group chat need a group. Section admins keep the shared timetable controls, and every member can add exams and assignments manually — editing/deleting is limited to whoever added the entry or the admin.
 
 ### Admin tools
 
-Section admins get **More → Manage members**: promote or demote co-admins, remove a member (they keep their personal timetable and can rejoin with a fresh invite), and transfer primary ownership. These run through `SECURITY DEFINER` RPCs (`section_members`, `set_member_role`, `remove_section_member`, `transfer_section_ownership`), so the rules are enforced by Postgres, not the app.
+Section admins get **More → Manage members**: promote or demote co-admins, remove a member (they keep their personal timetable and can rejoin with a fresh invite), and transfer primary ownership. These run through `SECURITY DEFINER` RPCs (`section_members`, `set_member_role`, `remove_section_member`, `transfer_section_ownership`), so the rules are enforced by Postgres, not the app. Students can belong to several groups: **Your groups** lists them all with the active one marked, **Switch** changes which group the timetable, chat, exams and assignments show, and the leave button removes just that one membership.
 
 You can still bootstrap an admin from SQL (for example after the rep changes):
 
@@ -226,7 +226,7 @@ The widget source is native (`TodayWidgetProvider.kt`, `res/layout/today_widget.
 | Android home widget | A native widget shows today's next class/study block and a one-tap **Mark present** action that writes attendance in the background even when the app is closed. |
 | Leaderboard | **Rank** tab: section / all sections, this week / all time, podium + your live rank. |
 | Intro + login/registration | 3-slide animated intro (shown once), then a login/register screen with just name, email, password and referral field — no section asked. |
-| Groups, joined after signup | **Find your group** screen: search the directory, paste an invite code, or create a group (you become its section admin). **Continue without a group** skips it with a solo timetable; **More → Your group** joins later. **Copy code** / **Copy message** / **Reset invite code** live in **More → Your group** (there is no web link — the app takes the code). |
+| Groups, joined after signup | **Find your group** screen: search the directory, paste an invite code, or create a group (you become its section admin). **Continue without a group** skips it with a solo timetable; **More → Your group** joins later. You can join several groups: **Your groups** lists them with an **Active** badge, **Switch** changes the group every screen shows, and the leave button removes that one membership (transfer ownership first if you own it). **Copy code** / **Copy message** / **Reset invite code** live in **More → Your group** (there is no web link — the app takes the code). |
 | Referrals | Every profile gets a code (`AARA3F21`). New signups with a code give **+100 to both**; the code is copied/shared from **More**. |
 | Alarms & push notifications | Local exact alarms for classes, study blocks, exams and assignment deadlines. In-app notification centre for section broadcasts (timetable/exam/assignment changes). |
 | Exam schedule | **More → Exam schedule**: next-exam countdown banner, upcoming/past tabs, room/hall/time, reminders 20 h and 2 h before. Any member can add an exam manually; the author or the section admin can edit/remove it. |
@@ -259,6 +259,8 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 - **Deleting a completed task keeps its points** → the database predates section 22 of the schema; re-run `supabase/schema.sql` (idempotent). After that, deleting a completed slot or assignment reverses its award.
 - **Focus timer says it could not save, or stats are empty** → the database predates focus sessions; re-run `supabase/schema.sql` (it's idempotent) so section 6b adds `focus_sessions`. The app keeps working until then, it just has no focus history.
 - **“That invite code does not match any group”** → codes are case-insensitive but must be current; ask the admin to re-copy the link after a reset.
+- **“Your groups” lists only one group, or there is no leave button** → the database predates section 23 of the schema; re-run `supabase/schema.sql` so `section_memberships`, `my_groups()`, `switch_section()` and `leave_section()` exist (idempotent).
+- **“Transfer ownership before leaving this group”** → a group's owner cannot leave it: in **More → Manage members** transfer ownership to another member first, then leave.
 - **Nobody can see Resources / Doubts / badges / stats** → the database predates those tables. Re-run the whole of `supabase/schema.sql` (sections 14–21 are new and idempotent).
 - **Attendance saves but points don't move** → re-run the schema; the new triggers (`attendance_confirm_points`, badge triggers) live there.
 - **Push notifications never arrive** → Firebase is not configured or the webhook is missing. Check `google-services.json`, the function secrets and the `notifications` webhook (section 7).
