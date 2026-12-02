@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "287025109092",
+    "project_id": "padhora-padh-hora",
+    "storage_bucket": "padhora-padh-hora.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:287025109092:android:f2570f3c6c335a0ec9a771",
+        "android_client_info": {
+          "package_name": "com.harshit.padhora"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDs6fkc-bDI_ixW78DIoDwBwr16Gt00zQs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
