@@ -8,6 +8,7 @@ import '../widgets/common.dart';
 import 'assignments_screen.dart';
 import 'attendance_screen.dart';
 import 'exams_screen.dart';
+import 'groups_screen.dart';
 import 'notifications_screen.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -18,7 +19,7 @@ class MoreScreen extends StatelessWidget {
     final state = HiveScope.of(context);
     if (!state.ready) return const Center(child: Loader());
     final me = state.me!;
-    final sectionName = state.section?.name ?? 'No section';
+    final sectionName = state.section?.name ?? 'No group yet';
     final rank = state.myRank;
 
     return Scaffold(
@@ -109,6 +110,44 @@ class MoreScreen extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             _ReferralCard(code: me.referralCode),
+            if (state.section == null) ...[
+              const SizedBox(height: 14),
+              HiveCard(
+                color: Hive.primary.withValues(alpha: 0.08),
+                borderColor: Hive.primary.withValues(alpha: 0.3),
+                onTap: () => _push(context, const GroupsScreen()),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Hive.primary.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.groups_outlined, size: 18, color: Hive.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Studying without a group',
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Timetable and alarms work solo. Join a group for chat, exams and assignments.',
+                            style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.4),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right, size: 18, color: Hive.muted),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 22),
             const SectionLabel('Study'),
             _MenuTile(
@@ -164,9 +203,11 @@ class MoreScreen extends StatelessWidget {
             _MenuTile(
               icon: Icons.groups_outlined,
               color: Hive.blue,
-              title: 'Change section',
-              subtitle: sectionName,
-              onTap: () => _changeSection(context, state),
+              title: 'Your group',
+              subtitle: state.section == null
+                  ? 'Join or create a group'
+                  : '$sectionName · invite ${state.section!.inviteCode}',
+              onTap: () => _push(context, const GroupsScreen()),
             ),
             _MenuTile(
               icon: Icons.info_outline,
@@ -234,72 +275,6 @@ class MoreScreen extends StatelessWidget {
     await state.updateName(name);
     if (!context.mounted) return;
     showToast(context, 'Name updated');
-  }
-
-  Future<void> _changeSection(BuildContext context, dynamic state) async {
-    final sections = state.sections as List<Section>;
-    await showHiveSheet(
-      context,
-      SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Change section',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Your timetable, exams, assignments and chat switch to this section.',
-                style: TextStyle(color: Hive.muted, fontSize: 12, height: 1.4),
-              ),
-              const SizedBox(height: 14),
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: sections.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    final s = sections[i];
-                    final active = s.id == state.me?.sectionId;
-                    return GestureDetector(
-                      onTap: () async {
-                        Navigator.pop(context);
-                        await state.updateSection(s.id);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        decoration: BoxDecoration(
-                          color: active ? Hive.primarySoft : Hive.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: active ? Hive.primary : Hive.line),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                s.name,
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            if (active)
-                              const Icon(Icons.check_circle,
-                                  color: Hive.primary, size: 19),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _signOut(BuildContext context, dynamic state) async {

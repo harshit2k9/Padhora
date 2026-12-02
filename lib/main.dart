@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_state.dart';
 import 'screens/auth_screen.dart';
+import 'screens/groups_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/alarms.dart';
@@ -127,6 +128,13 @@ class _RootGateState extends State<_RootGate> {
           ),
         ),
       );
+    }
+
+    // Sections are joined after signup, never during registration. A student
+    // without a group starts on "find your group", but can skip it and use
+    // their own timetable and alarms until they join one.
+    if (state.me?.sectionId == null && !state.soloMode) {
+      return const GroupsScreen(gate: true);
     }
 
     return const HomeShell();

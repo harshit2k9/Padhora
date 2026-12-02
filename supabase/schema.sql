@@ -9,28 +9,34 @@ create extension if not exists pgcrypto;
 
 -- ------------------------------------------------------------
 -- 1. Sections (class groups)
+--    Groups are not seeded: a section admin creates one after
+--    signing up, and everybody else joins with its invite code.
 -- ------------------------------------------------------------
 create table if not exists public.sections (
   id serial primary key,
   name text not null unique,
   branch text not null default 'CSE',
-  year int not null default 3
+  year int not null default 3,
+  description text not null default '',
+  invite_code text,
+  created_by uuid
 );
 
-alter table public.sections enable row level security;
--- Sections are public reference data (the signup screen needs them before login).
-drop policy if exists "sections_read" on public.sections;
-create policy "sections_read" on public.sections
-  for select using (true);
+-- Columns added after the first release: keep older databases in step.
+alter table public.sections add column if not exists description text not null default '';
+alter table public.sections add column if not exists invite_code text;
+alter table public.sections add column if not exists created_by uuid;
 
-insert into public.sections (name, branch, year) values
-  ('CSE 3 · Section A', 'CSE', 3),
-  ('CSE 3 · Section B', 'CSE', 3),
-  ('CSE 3 · Section C', 'CSE', 3),
-  ('ECE 2 · Section A', 'ECE', 2),
-  ('ECE 2 · Section B', 'ECE', 2),
-  ('MECH 1 · Section A', 'MECH', 1)
-on conflict (name) do nothing;
+alter table public.sections enable row level security;
+-- Invite codes must stay secret, so the table itself is not readable.
+-- Group data comes from section_directory(), which reveals your own
+-- group's invite code only.
+drop policy if exists "sections_read" on public.sections;
+revoke select on public.sections from anon, authenticated;
+
+-- No direct writes either: create_section(), join_section() and
+-- regenerate_invite_code() are the only doors in.
+revoke insert, update, delete on public.sections from anon, authenticated;
 
 -- ------------------------------------------------------------
 -- 2. Profiles (one row per auth user)
@@ -97,6 +103,9 @@ begin
     new.role := old.role;
     new.created_at := old.created_at;
     new.referred_by := old.referred_by;
+    -- Groups are join-only: membership changes go through join_section()
+    -- or create_section(), never a direct profile update.
+    new.section_id := old.section_id;
   end if;
   return new;
 end $$;
@@ -150,7 +159,8 @@ create trigger on_auth_user_created
 create table if not exists public.timetable (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid references public.profiles(id) on delete cascade,
-  section_id int not null references public.sections(id) on delete cascade,
+  -- Optional: students can keep a personal timetable before joining a group.
+  section_id int references public.sections(id) on delete cascade,
   subject text not null,
   topic text not null default '',
   weekday int not null check (weekday between 1 and 7),   -- 1 = Monday
@@ -163,21 +173,25 @@ create table if not exists public.timetable (
   check (end_min > start_min)
 );
 
+-- Older databases had a required section: personal slots are allowed now.
+alter table public.timetable alter column section_id drop not null;
+
 alter table public.timetable enable row level security;
 
 drop policy if exists "timetable_read" on public.timetable;
 create policy "timetable_read" on public.timetable
   for select to authenticated using (
-    section_id = public.my_section() and (owner_id = auth.uid() or is_shared)
+    owner_id = auth.uid()
+    or (is_shared = true and section_id = public.my_section())
   );
 
 drop policy if exists "timetable_insert" on public.timetable;
 create policy "timetable_insert" on public.timetable
   for insert to authenticated with check (
-    section_id = public.my_section() and (
-      (is_shared = false and owner_id = auth.uid())
-      or (is_shared = true and public.my_role() = 'admin')
-    )
+    (is_shared = false and owner_id = auth.uid()
+      and section_id is not distinct from public.my_section())
+    or (is_shared = true and section_id = public.my_section()
+      and public.my_role() = 'admin')
   );
 
 drop policy if exists "timetable_update" on public.timetable;
@@ -226,7 +240,7 @@ begin
     perform public.notify_section(
       new.section_id,
       'Section timetable updated',
-      new.subject || ' · ' || to_char(make_time(new.start_min / 60, new.start_min % 60), 'HH24:MI') || ' added by your class admin',
+      new.subject || ' · ' || to_char(make_time(new.start_min / 60, new.start_min % 60, 0), 'HH24:MI') || ' added by your class admin',
       'timetable'
     );
   end if;
@@ -321,13 +335,23 @@ alter table public.exams enable row level security;
 drop policy if exists "exams_read" on public.exams;
 create policy "exams_read" on public.exams for select to authenticated using (section_id = public.my_section());
 
+-- Any member may add an exam manually. Editing and deleting is limited to
+-- whoever added it, plus the section admin.
 drop policy if exists "exams_write" on public.exams;
 create policy "exams_write" on public.exams for insert to authenticated
-  with check (section_id = public.my_section() and public.my_role() = 'admin');
+  with check (section_id = public.my_section());
+
+drop policy if exists "exams_update" on public.exams;
+create policy "exams_update" on public.exams for update to authenticated
+  using (section_id = public.my_section()
+    and (created_by = auth.uid() or public.my_role() = 'admin'))
+  with check (section_id = public.my_section()
+    and (created_by = auth.uid() or public.my_role() = 'admin'));
 
 drop policy if exists "exams_delete" on public.exams;
 create policy "exams_delete" on public.exams for delete to authenticated
-  using (section_id = public.my_section() and public.my_role() = 'admin');
+  using (section_id = public.my_section()
+    and (created_by = auth.uid() or public.my_role() = 'admin'));
 
 create or replace function public.on_exam_insert()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -362,13 +386,23 @@ alter table public.assignments enable row level security;
 drop policy if exists "assignments_read" on public.assignments;
 create policy "assignments_read" on public.assignments for select to authenticated using (section_id = public.my_section());
 
+-- Same manual option as exams: members can add, the author or the section
+-- admin can remove.
 drop policy if exists "assignments_write" on public.assignments;
 create policy "assignments_write" on public.assignments for insert to authenticated
-  with check (section_id = public.my_section() and public.my_role() = 'admin');
+  with check (section_id = public.my_section());
+
+drop policy if exists "assignments_update" on public.assignments;
+create policy "assignments_update" on public.assignments for update to authenticated
+  using (section_id = public.my_section()
+    and (created_by = auth.uid() or public.my_role() = 'admin'))
+  with check (section_id = public.my_section()
+    and (created_by = auth.uid() or public.my_role() = 'admin'));
 
 drop policy if exists "assignments_delete" on public.assignments;
 create policy "assignments_delete" on public.assignments for delete to authenticated
-  using (section_id = public.my_section() and public.my_role() = 'admin');
+  using (section_id = public.my_section()
+    and (created_by = auth.uid() or public.my_role() = 'admin'));
 
 create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
@@ -476,3 +510,151 @@ language sql stable security definer set search_path = public as $$
   where created_at > now() - interval '7 days'
   group by user_id;
 $$;
+
+-- ------------------------------------------------------------
+-- 13. Groups — create, search, join with an invite link
+--     Sections are never picked during registration. A student
+--     creates the group (becoming its section admin) and shares
+--     the invite code/link; everyone else joins after signing in.
+-- ------------------------------------------------------------
+-- Backfill any groups that existed before invite codes.
+update public.sections
+   set invite_code = upper(encode(gen_random_bytes(4), 'hex'))
+ where invite_code is null or invite_code = '';
+
+-- Groups created outside create_section() still get a code.
+alter table public.sections
+  alter column invite_code set default upper(encode(gen_random_bytes(4), 'hex'));
+alter table public.sections alter column invite_code set not null;
+create unique index if not exists sections_invite_code_key
+  on public.sections (invite_code);
+
+-- Creating a group makes you its section admin, and moves you into it.
+create or replace function public.create_section(
+  p_name text,
+  p_branch text default '',
+  p_year int default 1,
+  p_description text default ''
+) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_name text := btrim(coalesce(p_name, ''));
+  v_row public.sections;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to create a group';
+  end if;
+  if v_name = '' then
+    raise exception 'Give your group a name';
+  end if;
+
+  insert into public.sections (name, branch, year, description, created_by)
+  values (
+    v_name,
+    coalesce(nullif(btrim(p_branch), ''), 'General'),
+    greatest(coalesce(p_year, 1), 1),
+    btrim(coalesce(p_description, '')),
+    auth.uid()
+  )
+  returning * into v_row;
+
+  update public.profiles
+     set section_id = v_row.id, role = 'admin'
+   where id = auth.uid();
+
+  -- The table is not readable, so hand back the invite code; the app then
+  -- reloads the group through section_directory().
+  return v_row.invite_code;
+end $$;
+
+-- Joining always needs the invite code or the full invite link.
+create or replace function public.join_section(p_code text)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_raw text := btrim(coalesce(p_code, ''));
+  v_code text;
+  v_row public.sections;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to join a group';
+  end if;
+
+  -- Accept a bare code, an invite link (...?code=ABC) or .../join/ABC.
+  v_code := upper(coalesce(
+    nullif(substring(v_raw from 'code=([A-Za-z0-9_-]+)'), ''),
+    nullif(substring(v_raw from '([A-Za-z0-9_-]+)\s*$'), ''),
+    v_raw
+  ));
+
+  if v_code = '' then
+    raise exception 'Enter the invite code from your group admin';
+  end if;
+
+  select * into v_row from public.sections where upper(invite_code) = v_code;
+  if v_row.id is null then
+    raise exception 'That invite code does not match any group';
+  end if;
+
+  update public.profiles
+     set section_id = v_row.id,
+         role = case when v_row.created_by = auth.uid() then 'admin' else 'student' end
+   where id = auth.uid();
+
+  return v_row.name;
+end $$;
+
+-- Searchable directory used by the "find your group" screen.
+create or replace function public.section_directory(p_query text default '')
+returns table (
+  id int,
+  name text,
+  branch text,
+  year int,
+  description text,
+  -- Only the groups you belong to hand their code back.
+  invite_code text,
+  member_count bigint,
+  is_member boolean,
+  is_admin boolean
+)
+language sql stable security definer set search_path = public as $$
+  select s.id,
+         s.name,
+         s.branch,
+         s.year,
+         s.description,
+         case when exists (select 1 from public.profiles p
+                            where p.id = auth.uid() and p.section_id = s.id)
+              then s.invite_code else '' end,
+         (select count(*) from public.profiles p where p.section_id = s.id),
+         exists (select 1 from public.profiles p
+                  where p.id = auth.uid() and p.section_id = s.id),
+         exists (select 1 from public.profiles p
+                  where p.id = auth.uid() and p.section_id = s.id and p.role = 'admin')
+  from public.sections s
+  where btrim(coalesce(p_query, '')) = ''
+     or s.name ilike '%' || btrim(p_query) || '%'
+     or s.branch ilike '%' || btrim(p_query) || '%'
+  order by s.name
+  limit 50;
+$$;
+
+-- The group admin can revoke a leaked invite link.
+create or replace function public.regenerate_invite_code(p_section int)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_code text;
+begin
+  if not exists (
+    select 1 from public.sections
+     where id = p_section and created_by = auth.uid()
+  ) then
+    raise exception 'Only the group admin can reset the invite link';
+  end if;
+
+  v_code := upper(encode(gen_random_bytes(4), 'hex'));
+  update public.sections set invite_code = v_code where id = p_section;
+  return v_code;
+end $$;

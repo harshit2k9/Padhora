@@ -15,13 +15,13 @@ class AssignmentsScreen extends StatelessWidget {
     final pending = state.pendingAssignments;
     final done = state.assignments.where((a) => a.submitted).toList()
       ..sort((a, b) => b.dueAt.compareTo(a.dueAt));
-    final isAdmin = state.me?.isAdmin ?? false;
+    final canAdd = state.me?.sectionId != null;
 
     return SubPage(
       title: 'Assignments',
       subtitle: '${pending.length} pending · reminders at 24h, 12h and 6h',
       actions: [
-        if (isAdmin)
+        if (canAdd)
           IconButton(
             onPressed: () => showHiveSheet(context, const AddAssignmentSheet()),
             icon: const Icon(Icons.add_circle_outline, color: Hive.primary),
@@ -31,11 +31,12 @@ class AssignmentsScreen extends StatelessWidget {
         padding: EdgeInsets.zero,
         children: [
           if (pending.isEmpty)
-            const EmptyState(
+            EmptyState(
               icon: Icons.assignment_turned_in_outlined,
               title: 'Nothing pending',
-              message:
-                  'You are on top of it. New assignments from your section admin appear here with automatic reminders.',
+              message: canAdd
+                  ? 'You are on top of it. Add an assignment yourself with +, or wait for the ones your group posts — reminders are automatic.'
+                  : 'Join a group to see its assignments and reminders.',
             )
           else ...[
             const SectionLabel('Pending'),
@@ -254,7 +255,7 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
         dueAt: DateTime(_due.year, _due.month, _due.day, _dueMin ~/ 60, _dueMin % 60),
       );
       if (!mounted) return;
-      showToast(context, 'Assignment added for your section');
+      showToast(context, 'Assignment added for your group');
       navigator.pop();
     } catch (e) {
       if (!mounted) return;
@@ -289,7 +290,8 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
             ],
           ),
           const Text(
-            'Students get a reminder 24 hours, 12 hours and 6 hours before the deadline.',
+            'Everyone in your group sees it and gets a reminder 24 hours, 12 hours and '
+            '6 hours before the deadline.',
             style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
           ),
           const SizedBox(height: 18),

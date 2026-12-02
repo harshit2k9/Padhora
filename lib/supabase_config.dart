@@ -29,6 +29,14 @@ class SupabaseConfig {
     defaultValue: 'sb_publishable_BeHfjeWSQoL1zDsNg3df1A_hn8XBkRu',
   );
 
+  /// Base of the shareable group invite link. Keep it pointing at your
+  /// landing page or deployed web build; the join screen also accepts the
+  /// bare invite code, so the link never has to resolve anywhere.
+  static const String inviteBaseUrl = String.fromEnvironment(
+    'INVITE_BASE_URL',
+    defaultValue: 'https://padhora.app/join',
+  );
+
   static bool get isConfigured =>
       url.startsWith('http') &&
       publishableKey.length > 20 &&
