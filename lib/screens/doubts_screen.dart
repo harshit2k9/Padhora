@@ -171,7 +171,7 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
                     if (file == null) return;
                     final imageBytes = await file.readAsBytes();
                     final path =
-                        'doubts/${state.me!.sectionId}/${DateTime.now().millisecondsSinceEpoch}_${file!.name}';
+                        'doubts/${state.me!.sectionId}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
                     try {
                       await state.client.storage.from('materials').uploadBinary(
                             path,
