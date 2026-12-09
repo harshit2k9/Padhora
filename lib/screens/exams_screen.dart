@@ -21,16 +21,16 @@ class _ExamsScreenState extends State<ExamsScreen> {
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
     final now = DateTime.now();
-    final upcoming = state.exams
+    final upcoming = state.visibleExams
         .where((e) => e.startsAt.add(Duration(minutes: e.durationMin)).isAfter(now))
         .toList()
       ..sort((a, b) => a.startsAt.compareTo(b.startsAt));
-    final past = state.exams
+    final past = state.visibleExams
         .where((e) => e.startsAt.add(Duration(minutes: e.durationMin)).isBefore(now))
         .toList()
       ..sort((a, b) => b.startsAt.compareTo(a.startsAt));
     final list = _showPast ? past : upcoming;
-    final isAdmin = state.me?.isAdmin ?? false;
+    final isAdmin = state.isAdminOf(state.section?.id);
     final canAdd = state.me?.sectionId != null;
 
     return SubPage(
@@ -46,6 +46,7 @@ class _ExamsScreenState extends State<ExamsScreen> {
       child: ListView(
         padding: EdgeInsets.zero,
         children: [
+          const GroupFilterBar(),
           if (upcoming.isNotEmpty) _NextExamBanner(exam: upcoming.first),
           const SizedBox(height: 14),
           _Tabs(
@@ -438,9 +439,15 @@ class _AddExamSheetState extends State<AddExamSheet> {
       _startMin = exam.startMin;
       _duration = exam.durationMin;
       _targetSectionId = exam.sectionId;
-    } else {
-      _targetSectionId = HiveScope.of(context).me?.sectionId;
     }
+  }
+
+  // The inherited AppState cannot be read in initState, so the default group
+  // is picked once the widget is attached to the tree.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _targetSectionId ??= HiveScope.of(context).me?.sectionId;
   }
 
   @override
@@ -469,6 +476,7 @@ class _AddExamSheetState extends State<AddExamSheet> {
           startMin: _startMin,
           durationMin: _duration,
           room: _room.text,
+          sectionId: _targetSectionId,
         );
       } else {
         await state.addExam(

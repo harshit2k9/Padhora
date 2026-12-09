@@ -54,6 +54,16 @@ class AppState extends ChangeNotifier {
   /// True when a student without a group chose to keep using their own
   /// timetable and alarms instead of landing on "find your group".
   bool soloMode = false;
+
+  /// Groups whose items the merged screens show. Empty means every group.
+  Set<int> groupFilter = <int>{};
+
+  /// Group whose chat is open on the Section tab (defaults to the active one).
+  int? chatSectionId;
+
+  /// Messages posted in your groups since you last opened their chat.
+  int chatUnread = 0;
+
   String? error;
   int alarmsScheduled = 0;
 
@@ -100,6 +110,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> boot() async {
     await _loadSoloMode();
+    await _loadGroupFilter();
     _bindConnectivity();
     _authSub ??= client.auth.onAuthStateChange.listen((state) {
       if (state.event == sb.AuthChangeEvent.signedOut) {
@@ -122,6 +133,9 @@ class AppState extends ChangeNotifier {
     section = null;
     sections = [];
     myGroups = [];
+    groupFilter = <int>{};
+    chatSectionId = null;
+    chatUnread = 0;
     soloMode = false;
     entries = [];
     exams = [];
@@ -153,10 +167,15 @@ class AppState extends ChangeNotifier {
     try {
       await _loadProfile();
       await _loadEverything();
-      await loadChat();
+      // Keep the chat on the group the student chose, unless they left it.
+      final chatTarget = (chatSectionId != null && groupIds.contains(chatSectionId))
+          ? chatSectionId
+          : me?.sectionId;
+      await loadChat(sectionId: chatTarget);
       if (me != null) {
         unawaited(PushService.registerToken(client, me!.id));
         PushService.onTokenRefresh(client, () => me?.id ?? '');
+        unawaited(refreshChatUnread());
       }
     } catch (e) {
       error = _friendly(e);
@@ -545,6 +564,7 @@ class AppState extends ChangeNotifier {
         password: password,
       );
       await _loadSoloMode();
+      await _loadGroupFilter();
       await loadAll();
       return null;
     } catch (e) {
@@ -572,6 +592,7 @@ class AppState extends ChangeNotifier {
         return 'Almost there! Confirm the link we emailed to ${email.trim()}, then sign in.';
       }
       await _loadSoloMode();
+      await _loadGroupFilter();
       await loadAll();
       return null;
     } catch (e) {
@@ -580,31 +601,57 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- chat
-  Future<void> loadChat() async {
-    if (me?.sectionId == null) return;
-    final rows = await client
-        .from('messages')
-        .select()
-        .eq('section_id', me!.sectionId!)
-        .order('created_at', ascending: false)
-        .limit(120);
-    final byId = {for (final p in people) p.id: p};
-    messages = rows
-        .map((r) => ChatMessage.fromMap(r, byId))
-        .toList()
-        .reversed
-        .toList();
+  /// Loads the conversation of [sectionId], or of the active group when it is
+  /// not given. Every group you belong to has its own chat, so the Section tab
+  /// can show one group and post to it without switching the whole app.
+  Future<void> loadChat({int? sectionId}) async {
+    final target = sectionId ?? me?.sectionId;
+    if (target == null) {
+      chatSectionId = null;
+      messages = [];
+      _chatSub?.cancel();
+      _chatSub = null;
+      notifyListeners();
+      return;
+    }
+    chatSectionId = target;
+    try {
+      final rows = await client
+          .from('messages')
+          .select()
+          .eq('section_id', target)
+          .order('created_at', ascending: false)
+          .limit(120);
+      final byId = {for (final p in people) p.id: p};
+      messages = rows
+          .map((r) => ChatMessage.fromMap(r, byId))
+          .toList()
+          .reversed
+          .toList();
+    } catch (_) {
+      messages = [];
+    }
     _listenChat();
+    unawaited(markChatSeen(target));
     notifyListeners();
   }
 
+  /// Open another of your groups' chats from the Section tab.
+  Future<void> openChat(int sectionId) async {
+    if (!groupIds.contains(sectionId) || chatSectionId == sectionId) return;
+    chatUnread = 0;
+    await loadChat(sectionId: sectionId);
+    unawaited(refreshChatUnread());
+  }
+
   void _listenChat() {
-    if (me?.sectionId == null) return;
+    final target = chatSectionId ?? me?.sectionId;
+    if (target == null) return;
     _chatSub?.cancel();
     _chatSub = client
         .from('messages')
         .stream(primaryKey: ['id'])
-        .eq('section_id', me!.sectionId!)
+        .eq('section_id', target)
         .order('created_at', ascending: true)
         .limit(150)
         .listen((rows) {
@@ -614,10 +661,11 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  Future<void> sendMessage(String text) async {
-    if (me == null || me!.sectionId == null || text.trim().isEmpty) return;
+  Future<void> sendMessage(String text, {int? sectionId}) async {
+    final target = sectionId ?? chatSectionId ?? me?.sectionId;
+    if (me == null || target == null || text.trim().isEmpty) return;
     await client.from('messages').insert({
-      'section_id': me!.sectionId,
+      'section_id': target,
       'user_id': me!.id,
       'body': text.trim(),
     });
@@ -628,10 +676,12 @@ class AppState extends ChangeNotifier {
     required List<int> bytes,
     required String contentType,
     String note = '',
+    int? sectionId,
   }) async {
-    if (me?.sectionId == null) return;
+    final target = sectionId ?? chatSectionId ?? me?.sectionId;
+    if (me == null || target == null) return;
     final safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final path = '${me!.sectionId}/${DateTime.now().millisecondsSinceEpoch}_$safe';
+    final path = '$target/${DateTime.now().millisecondsSinceEpoch}_$safe';
     await client.storage.from('materials').uploadBinary(
           path,
           Uint8List.fromList(bytes),
@@ -639,12 +689,50 @@ class AppState extends ChangeNotifier {
         );
     final url = client.storage.from('materials').getPublicUrl(path);
     await client.from('messages').insert({
-      'section_id': me!.sectionId,
+      'section_id': target,
       'user_id': me!.id,
       'body': note,
       'file_url': url,
       'file_name': fileName,
     });
+  }
+
+  static const _chatSeenPrefix = 'chat_seen_';
+
+  Future<void> markChatSeen(int sectionId) async {
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      '$_chatSeenPrefix${uid}_$sectionId',
+      DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  /// Counts chat messages posted since you last opened each group's chat, so
+  /// the Section tab can show an unread badge for all of them.
+  Future<void> refreshChatUnread() async {
+    if (me == null) return;
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    var total = 0;
+    for (final id in groupIds) {
+      try {
+        final raw = prefs.getString('$_chatSeenPrefix${uid}_$id');
+        final seen = raw == null ? null : DateTime.tryParse(raw);
+        final query = client.from('messages').select('id').eq('section_id', id);
+        final rows = await (seen == null
+                ? query
+                : query.gt('created_at', seen.toUtc().toIso8601String()))
+            .limit(50);
+        total += rows.length;
+      } catch (_) {
+        // A missing policy or offline: leave the badge as it is.
+      }
+    }
+    chatUnread = total;
+    notifyListeners();
   }
 
   // ----------------------------------------------------------- timetable
@@ -657,27 +745,38 @@ class AppState extends ChangeNotifier {
     required String kind,
     required String room,
     required bool shareWithSection,
+    List<int>? sectionIds,
   }) async {
     if (me == null) return;
     busy = true;
     notifyListeners();
     try {
-      // A slot is shared only inside a group; without one it stays personal.
+      // A shared slot can be published to every group you administer; a
+      // personal slot stays with you inside the open group.
       final shared = shareWithSection && me!.sectionId != null;
-      final rows = weekdays
-          .map((day) => {
-                'owner_id': shared ? null : me!.id,
-                'section_id': me!.sectionId,
-                'subject': subject.trim(),
-                'topic': topic.trim(),
-                'weekday': day,
-                'start_min': startMin,
-                'end_min': endMin,
-                'kind': kind,
-                'room': room.trim(),
-                'is_shared': shared,
-              })
+      final chosen = (sectionIds ?? const <int>[])
+          .where((id) => isAdminOf(id))
           .toList();
+      final targets = shared
+          ? (chosen.isEmpty ? <int?>[me!.sectionId] : chosen.map<int?>((id) => id).toList())
+          : <int?>[me!.sectionId];
+      final rows = <Map<String, dynamic>>[];
+      for (final day in weekdays) {
+        for (final target in targets) {
+          rows.add({
+            'owner_id': shared ? null : me!.id,
+            'section_id': target,
+            'subject': subject.trim(),
+            'topic': topic.trim(),
+            'weekday': day,
+            'start_min': startMin,
+            'end_min': endMin,
+            'kind': kind,
+            'room': room.trim(),
+            'is_shared': shared,
+          });
+        }
+      }
       try {
         await client.from('timetable').insert(rows);
       } catch (_) {
@@ -814,8 +913,12 @@ class AppState extends ChangeNotifier {
     required int startMin,
     required int durationMin,
     required String room,
+    int? sectionId,
   }) async {
-    if (me?.sectionId == null) return;
+    // An exam can belong to a group that is not the open one, so the check is
+    // on membership of the exam's group, not on profiles.section_id.
+    if (me == null) return;
+    if (sectionId != null && !groupIds.contains(sectionId)) return;
     await client.from('exams').update({
       'subject': subject.trim(),
       'title': title.trim(),
@@ -1392,6 +1495,82 @@ class AppState extends ChangeNotifier {
   // ---------------------------------------------------------------- groups
   bool get hasGroup => me?.sectionId != null;
 
+  static const _groupFilterPrefix = 'group_filter_';
+
+  Future<void> _loadGroupFilter() async {
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) {
+      groupFilter = <int>{};
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('$_groupFilterPrefix$uid') ?? '';
+    groupFilter = raw
+        .split(',')
+        .map(int.tryParse)
+        .whereType<int>()
+        .toSet();
+  }
+
+  Future<void> _saveGroupFilter() async {
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (groupFilter.isEmpty) {
+      await prefs.remove('$_groupFilterPrefix$uid');
+    } else {
+      await prefs.setString('$_groupFilterPrefix$uid', groupFilter.join(','));
+    }
+  }
+
+  /// Picks the groups whose items the merged screens show. An empty filter
+  /// means every group. Tapping a group adds it to the filter; tapping the
+  /// only selected group again goes back to all groups.
+  void selectGroupFilter(int? sectionId) {
+    if (sectionId == null) {
+      if (groupFilter.isEmpty) return;
+      groupFilter = <int>{};
+    } else if (groupFilter.isEmpty) {
+      groupFilter = <int>{sectionId};
+    } else {
+      final next = Set<int>.from(groupFilter);
+      if (next.contains(sectionId)) {
+        next.remove(sectionId);
+      } else {
+        next.add(sectionId);
+      }
+      if (next.isNotEmpty && next.containsAll(groupIds)) next.clear();
+      groupFilter = next;
+    }
+    unawaited(_saveGroupFilter());
+    notifyListeners();
+  }
+
+  /// True when a row from [sectionId] should be visible with the current
+  /// filter. Personal slots (no group) are always visible.
+  bool isGroupVisible(int? sectionId) =>
+      sectionId == null || groupFilter.isEmpty || groupFilter.contains(sectionId);
+
+  List<TimetableEntry> get visibleEntries => groupFilter.isEmpty
+      ? entries
+      : entries.where((e) => isGroupVisible(e.sectionId)).toList();
+
+  List<Exam> get visibleExams => groupFilter.isEmpty
+      ? exams
+      : exams.where((e) => isGroupVisible(e.sectionId)).toList();
+
+  List<Assignment> get visibleAssignments => groupFilter.isEmpty
+      ? assignments
+      : assignments.where((a) => isGroupVisible(a.sectionId)).toList();
+
+  List<ResourceItem> get visibleResources => groupFilter.isEmpty
+      ? resources
+      : resources.where((r) => isGroupVisible(r.sectionId)).toList();
+
+  List<Doubt> get visibleDoubts => groupFilter.isEmpty
+      ? doubts
+      : doubts.where((d) => isGroupVisible(d.sectionId)).toList();
+
   /// Every group the student belongs to. The active group is always included,
   /// so an older database without section_memberships still works.
   List<int> get groupIds {
@@ -1419,11 +1598,36 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  /// Header line for the merged screens. Chat is intentionally not merged.
+  /// The group whose chat is on screen.
+  Section? get chatSection {
+    final id = chatSectionId ?? me?.sectionId;
+    if (id == null) return null;
+    for (final group in myGroups) {
+      if (group.id == id) return group;
+    }
+    if (section?.id == id) return section;
+    return null;
+  }
+
+  /// Every group with a chat you can open, with the active one first.
+  List<Section> get chatGroups {
+    if (myGroups.isEmpty) return section == null ? <Section>[] : <Section>[section!];
+    final sorted = List<Section>.from(myGroups)
+      ..sort((a, b) {
+        if (a.id == me?.sectionId) return -1;
+        if (b.id == me?.sectionId) return 1;
+        return a.name.compareTo(b.name);
+      });
+    return sorted;
+  }
+
+  /// Header line for the merged screens. The chat follows [chatSectionId].
   String get groupScopeLabel {
     final count = groupIds.length;
     if (count <= 1) return section?.name ?? 'No group yet';
-    return 'All $count groups · chat: ${section?.name ?? '—'}';
+    final shown = groupFilter.isEmpty ? count : groupFilter.length;
+    final scope = groupFilter.isEmpty ? 'all $count groups' : '$shown of $count groups';
+    return '$scope · chat: ${chatSection?.name ?? '—'}';
   }
 
   /// Community groups are created by a section admin; the creator becomes
@@ -1456,6 +1660,10 @@ class AppState extends ChangeNotifier {
     try {
       await client.rpc('join_section', params: {'p_code': codeOrLink.trim()});
       await _clearSoloMode();
+      // Show the new group straight away instead of a filter that hides it.
+      groupFilter = <int>{};
+      chatSectionId = null;
+      await _saveGroupFilter();
       await loadAll();
       return null;
     } catch (e) {
@@ -1473,6 +1681,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       await client.rpc('switch_section', params: {'p_section': group.id});
+      // The open chat follows the group you switch to.
+      chatSectionId = group.id;
       await loadAll();
       return null;
     } catch (e) {
@@ -1571,7 +1781,7 @@ class AppState extends ChangeNotifier {
   DateTime get today => DateTime.now();
 
   List<TimetableEntry> get todayEntries {
-    final list = entries.where((e) => e.weekday == DateTime.now().weekday).toList()
+    final list = visibleEntries.where((e) => e.weekday == DateTime.now().weekday).toList()
       ..sort((a, b) => a.startMin.compareTo(b.startMin));
     return list;
   }
@@ -1594,19 +1804,21 @@ class AppState extends ChangeNotifier {
   }
 
   List<TimetableEntry> entriesFor(int weekday) =>
-      entries.where((e) => e.weekday == weekday).toList()
+      visibleEntries.where((e) => e.weekday == weekday).toList()
         ..sort((a, b) => a.startMin.compareTo(b.startMin));
 
   List<Exam> get upcomingExams {
     final now = DateTime.now();
-    return exams.where((e) => e.startsAt.isAfter(now.subtract(const Duration(hours: 3)))).toList()
+    return visibleExams
+        .where((e) => e.startsAt.isAfter(now.subtract(const Duration(hours: 3))))
+        .toList()
       ..sort((a, b) => a.startsAt.compareTo(b.startsAt));
   }
 
   Exam? get nextExam => upcomingExams.isEmpty ? null : upcomingExams.first;
 
   List<Assignment> get pendingAssignments {
-    final list = assignments.where((a) => !a.submitted).toList()
+    final list = visibleAssignments.where((a) => !a.submitted).toList()
       ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
     return list;
   }

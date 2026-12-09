@@ -13,7 +13,7 @@ class AssignmentsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
     final pending = state.pendingAssignments;
-    final done = state.assignments.where((a) => a.submitted).toList()
+    final done = state.visibleAssignments.where((a) => a.submitted).toList()
       ..sort((a, b) => b.dueAt.compareTo(a.dueAt));
     final canAdd = state.me?.sectionId != null;
 
@@ -30,6 +30,7 @@ class AssignmentsScreen extends StatelessWidget {
       child: ListView(
         padding: EdgeInsets.zero,
         children: [
+          const GroupFilterBar(),
           if (pending.isEmpty)
             EmptyState(
               icon: Icons.assignment_turned_in_outlined,
@@ -242,10 +243,12 @@ class _AddAssignmentSheetState extends State<AddAssignmentSheet> {
   bool _saving = false;
   int? _targetSectionId;
 
+  // The inherited AppState cannot be read in initState, so the default group
+  // is picked once the widget is attached to the tree.
   @override
-  void initState() {
-    super.initState();
-    _targetSectionId = HiveScope.of(context).me?.sectionId;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _targetSectionId ??= HiveScope.of(context).me?.sectionId;
   }
 
   @override

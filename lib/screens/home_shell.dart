@@ -64,7 +64,7 @@ class _HomeShellState extends State<HomeShell> {
                   label: 'Section',
                   active: _index == 2,
                   onTap: () => setState(() => _index = 2),
-                  badge: state.messages.isEmpty ? null : null,
+                  badge: state.chatUnread,
                 ),
                 _NavItem(
                   icon: Icons.insights_outlined,

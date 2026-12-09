@@ -23,8 +23,7 @@ class _ManageMembersScreenState extends State<ManageMembersScreen> {
   @override
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
-    final me = state.me;
-    final isAdmin = me?.isAdmin == true;
+    final isAdmin = state.isAdminOf(state.section?.id);
     final isOwner = state.section?.isAdmin == true;
 
     return Scaffold(
