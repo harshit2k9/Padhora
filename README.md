@@ -182,7 +182,7 @@ update public.profiles set role = 'admin' where email = 'class.rep@college.edu';
 
 Local alarms work with no setup. Real push (delivered while the app is closed) needs Firebase:
 
-1. Create a Firebase project and add an **Android** app with the package name `com.padhora.app`.
+1. Create a Firebase project and add an **Android** app with the package name `com.harshit.padhora`.
 2. Download `google-services.json` into **`android/app/`** (it is git-ignored — never commit it).
 3. Apply the Gradle plugin in `android/settings.gradle.kts` and `android/app/build.gradle.kts`:
 

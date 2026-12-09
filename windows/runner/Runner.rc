@@ -89,11 +89,11 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.padhora" "\0"
+            VALUE "CompanyName", "com.harshit" "\0"
             VALUE "FileDescription", "Padhora" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "padhora" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.padhora. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 com.harshit. All rights reserved." "\0"
             VALUE "OriginalFilename", "padhora.exe" "\0"
             VALUE "ProductName", "Padhora" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
