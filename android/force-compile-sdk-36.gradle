@@ -1,0 +1,12 @@
+// Raise compileSdk to 36 on every Android library module, plugin modules
+// included. Some plugins still declare 34 or 35, and the CI runner installs
+// only the android-36 platform, so a module that asks for another platform
+// fails the build. `finalizeDsl` runs after the module's own build script has
+// set its value and before AGP creates the variants, so this value wins.
+plugins.withId('com.android.library') {
+    androidComponents {
+        finalizeDsl { extension ->
+            extension.compileSdk = 36
+        }
+    }
+}

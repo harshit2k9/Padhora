@@ -269,7 +269,7 @@ class MoreScreen extends StatelessWidget {
                   : '${state.archives.length} archived semester${state.archives.length == 1 ? '' : 's'}',
               onTap: () => _push(context, const ArchiveScreen()),
             ),
-            if (state.me?.isAdmin == true && state.hasGroup)
+            if (state.isAdminOf(state.section?.id) && state.hasGroup)
               _MenuTile(
                 icon: Icons.manage_accounts_outlined,
                 color: Hive.blue,
@@ -298,14 +298,16 @@ class MoreScreen extends StatelessWidget {
               title: 'Your group',
               subtitle: state.section == null
                   ? 'Join or create a group'
-                  : '$sectionName · invite ${state.section!.inviteCode}',
+                  : state.myGroups.length > 1
+                      ? '${state.myGroups.length} groups · $sectionName open'
+                      : '$sectionName · invite ${state.section!.inviteCode}',
               onTap: () => _push(context, const GroupsScreen()),
             ),
             _MenuTile(
               icon: Icons.info_outline,
               color: Hive.muted,
               title: 'About Padhora',
-              subtitle: 'Version 1.0.0',
+              subtitle: 'Version 1.1.0',
               onTap: () => _about(context),
             ),
             const SizedBox(height: 18),
@@ -415,7 +417,7 @@ class MoreScreen extends StatelessWidget {
         content: const Text(
           'A study planner built around real habits: plan the week, get alarms automatically, '
           'earn points for showing up, and stay connected with your section.\n\n'
-          'Version 1.0.0',
+          'Version 1.1.0',
           style: TextStyle(height: 1.55),
         ),
         actions: [

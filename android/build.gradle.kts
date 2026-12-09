@@ -15,6 +15,14 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+// Every Android module, plugin modules included, must compile against API 36:
+// the CI runner installs only that platform, and some plugins still declare 34
+// or 35. This must run before `evaluationDependsOn(":app")` below, which
+// evaluates the modules early.
+subprojects {
+    apply(from = rootProject.file("force-compile-sdk-36.gradle"))
+}
+
 subprojects {
     project.evaluationDependsOn(":app")
 }

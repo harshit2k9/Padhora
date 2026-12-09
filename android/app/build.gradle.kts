@@ -7,9 +7,12 @@ plugins {
 
 android {
     namespace = "com.padhora.app"
-    // Keep to API 36: GitHub Actions cannot install the SDK 37 platform, and
-    // flutter_local_notifications is pinned to a 22.x release that supports 36.
-    compileSdk = flutter.compileSdkVersion
+    // Pin the SDK levels instead of following the Flutter default, which moves
+    // to a new API level on every SDK release. GitHub Actions installs the
+    // API 36 platform only, and every dependency in pubspec.yaml is pinned to
+    // a release that compiles against API 36. Change all three numbers here
+    // (and the plugin pins in pubspec.yaml) together when you move up.
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -23,10 +26,10 @@ android {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.padhora.app"
         multiDexEnabled = true
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        // Flutter 3.50 requires Android 7.0 (API 24); the notifications and
+        // Firebase plugins need at least API 23, so 24 is the safe floor.
+        minSdk = 24
+        targetSdk = 36
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`

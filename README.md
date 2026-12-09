@@ -121,6 +121,15 @@ Install on a phone: copy the `.apk`, tap it, allow “Install unknown apps” fo
 
 The release build is signed with the debug keystore (see `android/app/build.gradle.kts`) — perfect for sideloading and testing. For Play Store uploads you'll add your own keystore and build `appbundle` instead; that is a separate step and was intentionally left out.
 
+### Android 36 target (why the versions are pinned)
+
+The app and every plugin compile against **Android API 36**. Two places enforce it:
+
+- `android/app/build.gradle.kts` sets `compileSdk = 36` and `targetSdk = 36` instead of following the Flutter default, and `android/build.gradle.kts` applies 36 to every plugin module too, so no dependency can quietly pull the build onto a newer platform.
+- `pubspec.yaml` pins each plugin to an exact version (no `^`), because the newest release of a plugin can ask for the next API level. Upgrade one package at a time, check its changelog for the required `compileSdk`, and raise the Gradle numbers only when the whole set supports the new level.
+
+The CI workflow installs `platforms;android-36` and `build-tools;36.0.0` on the runner before it builds, so the APK is always produced against the same platform.
+
 ### Download an APK built by CI
 
 Every push runs [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml): it installs the Flutter/Android toolchain, runs `flutter analyze --no-fatal-infos`, `flutter test`, builds `app-release.apk` and uploads it as a workflow artifact.
@@ -226,11 +235,13 @@ The widget source is native (`TodayWidgetProvider.kt`, `res/layout/today_widget.
 | Android home widget | A native widget shows today's next class/study block and a one-tap **Mark present** action that writes attendance in the background even when the app is closed. |
 | Leaderboard | **Rank** tab: section / all sections, this week / all time, podium + your live rank. |
 | Intro + login/registration | 3-slide animated intro (shown once), then a login/register screen with just name, email, password and referral field — no section asked. |
-| Groups, joined after signup | **Find your group** screen: search the directory, paste an invite code, or create a group (you become its section admin). **Continue without a group** skips it with a solo timetable; **More → Your group** joins later. You can join several groups: **Your groups** lists them with an **Active** badge, **Switch** changes the group every screen shows, and the leave button removes that one membership (transfer ownership first if you own it). **Copy code** / **Copy message** / **Reset invite code** live in **More → Your group** (there is no web link — the app takes the code). |
+| Groups, joined after signup | **Find your group** screen: search the directory, paste an invite code, or create a group (you become its section admin). **Continue without a group** skips it with a solo timetable; **More → Your group** joins later. You can join several groups: **Your groups** lists them with an **Active** badge, **Switch** changes the group every screen shows, and the leave button removes that one membership (transfer ownership first if you own it). **Copy code** / **Copy message** / **Reset invite code** live in **More → Your group** (there is no web link — the app takes the code). Joining another group never leaves the first one, and the **Group filter** chips let you view any mix of them together. |
 | Referrals | Every profile gets a code (`AARA3F21`). New signups with a code give **+100 to both**; the code is copied/shared from **More**. |
 | Alarms & push notifications | Local exact alarms for classes, study blocks, exams and assignment deadlines. In-app notification centre for section broadcasts (timetable/exam/assignment changes). |
 | Exam schedule | **More → Exam schedule**: next-exam countdown banner, upcoming/past tabs, room/hall/time, reminders 20 h and 2 h before. Exams from all your groups are merged; any member can add one to the open group, and the author or that group's admin can edit/remove it. |
-| Group chat per section | **Section** tab: realtime chat (Supabase Realtime), file sharing for notes/PYQs (Storage, 15 MB per file), author names/colours, admin badge, day separators. |
+| Group chat per section | **Section** tab: realtime chat (Supabase Realtime), file sharing for notes/PYQs (Storage, 15 MB per file), author names/colours, admin badge, day separators. When you belong to more than one group, chips under the header switch the chat between them, so you can read and post in each group without changing the open one. An unread badge on the Section tab counts messages posted since you last opened each chat. |
+| Several groups on one screen | **Group filter** chips at the top of Today, Schedule, Exams, Assignments, Resources and Doubts. **All N groups** is the default; tap a group to narrow the view, tap more groups to combine them. The choice is remembered per account. Shared timetable slots, exams, assignments and files from every selected group are merged, and each row names its group when it came from a group that is not the open one. |
+| One slot, several groups | Admins who run more than one group can switch **Add for whole section** on in the new-slot sheet and tick the groups that should get the slot, so the same class is published to every section in one step. |
 | Admin adds to timetable → everyone | Toggle **“Add for whole section”** in the new-slot sheet (admins only). The slot appears for every student in the section with a notification. |
 | Assignment reminders 24/12/6 h | When an assignment is added, three reminders are scheduled per student at −24 h, −12 h, −6 h; submitting marks it done and stops nothing else. |
 | Class reminder 30 min before | Every `kind = class` slot gets a 30-minute warning + a start-time ping. |
@@ -260,7 +271,8 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 - **Focus timer says it could not save, or stats are empty** → the database predates focus sessions; re-run `supabase/schema.sql` (it's idempotent) so section 6b adds `focus_sessions`. The app keeps working until then, it just has no focus history.
 - **“That invite code does not match any group”** → codes are case-insensitive but must be current; ask the admin to re-copy the link after a reset.
 - **“Your groups” lists only one group, or there is no leave button** → the database predates section 23 of the schema; re-run `supabase/schema.sql` so `section_memberships`, `my_groups()`, `switch_section()` and `leave_section()` exist (idempotent).
-- **Timetable, exams, assignments, resources or doubts only show the open group** → the database predates section 24; re-run `supabase/schema.sql` so the read policies use `is_section_member()`. Until then the app still works, it just shows one group at a time. Chat is always the open group's chat by design.
+- **Timetable, exams, assignments, resources or doubts only show the open group** → the database predates section 24; re-run `supabase/schema.sql` so the read policies use `is_section_member()`. Until then the app still works, it just shows one group at a time.
+- **The chat switcher shows one group, or says you have no permission** → the database predates section 25; re-run `supabase/schema.sql` so the `messages` policies accept any group you belong to. Chat still works for the open group until then.
 - **“Transfer ownership before leaving this group”** → a group's owner cannot leave it: in **More → Manage members** transfer ownership to another member first, then leave.
 - **Nobody can see Resources / Doubts / badges / stats** → the database predates those tables. Re-run the whole of `supabase/schema.sql` (sections 14–21 are new and idempotent).
 - **Attendance saves but points don't move** → re-run the schema; the new triggers (`attendance_confirm_points`, badge triggers) live there.
@@ -275,6 +287,7 @@ One free-tier caveat: a Supabase project with **zero traffic for 7 days** is pau
 
 - `flutter analyze` → **0 errors, 0 warnings** (only style/deprecation infos).
 - `flutter test` → 11/11 unit tests pass (models, dates, attendance, focus points, ICS export, revision planner, merged row labels).
+- Gradle configuration of the Android project succeeds. `android/force-compile-sdk-36.gradle` raises `compileSdk` to 36 on every Android library module, because `firebase_core`, `firebase_messaging`, `flutter_timezone`, `home_widget`, `jni` and `jni_flutter` still declare 34 or 35. The four plugins with Java sources (`firebase_core`, `firebase_messaging`, `flutter_timezone`, `home_widget`) were compiled with SDK auto-download turned off and only the android-36 platform installed, and the build passed — so they really compile against 36.
 - `supabase/schema.sql` re-ran cleanly on a fresh database; 16/16 merged-group checks passed: an account in two groups saw both groups' exams, shared timetable slots, resources and doubts, chat stayed on the open group, other students' personal slots stayed private, role checks used the row's own group, and join/leave still worked.
 - The **entire** `supabase/schema.sql` was run twice against an embedded Postgres (proving the re-run is clean), then exercised: 22/22 checks for invite groups, resources + upvote counting, doubts + accepted-answer notifications, admin RPCs, pending→present attendance points, all badge triggers, push-token privacy and semester archiving.
 - **Not verified:** no APK was built and no device/emulator run happened here. The timer, stats, resources, doubts, search, archive, widget and FCM flows have not been seen on screen, and FCM delivery requires the Firebase setup above.

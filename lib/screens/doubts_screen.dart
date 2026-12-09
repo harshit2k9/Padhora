@@ -30,10 +30,10 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
-    final subjects = <String>{'All', ...state.doubts.map((d) => d.subject)}.toList()
+    final subjects = <String>{'All', ...state.visibleDoubts.map((d) => d.subject)}.toList()
       ..sort();
     final q = _query.trim().toLowerCase();
-    final items = state.doubts.where((d) {
+    final items = state.visibleDoubts.where((d) {
       final bySubject = _subject == 'All' || d.subject == _subject;
       final byQuery = q.isEmpty ||
           d.title.toLowerCase().contains(q) ||
@@ -71,6 +71,7 @@ class _DoubtsScreenState extends State<DoubtsScreen> {
                   padding: kPage.copyWith(bottom: 32),
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: [
+                    const GroupFilterBar(),
                     TextField(
                       onChanged: (v) => setState(() => _query = v),
                       decoration: const InputDecoration(

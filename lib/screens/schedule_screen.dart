@@ -66,13 +66,15 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   ),
                 ),
                 Pill(
-                  label: '${state.entries.length} slots / week',
+                  label: '${state.visibleEntries.length} slots / week',
                   color: Hive.primary,
                   icon: Icons.calendar_view_week,
                 ),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 8),
+            const GroupFilterBar(),
+            const SizedBox(height: 8),
             _WeekStrip(
               monday: monday,
               selected: _day,
@@ -118,7 +120,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   onDelete: () => _confirmDelete(context, entry),
                 ),
               ),
-            if (state.me?.isAdmin == true) ...[
+            if (state.isAdminOf(state.section?.id)) ...[
               const SizedBox(height: 18),
               HiveCard(
                 color: Hive.blue.withValues(alpha: 0.07),
@@ -181,7 +183,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Future<void> _confirmDelete(BuildContext context, TimetableEntry entry) async {
     final state = HiveScope.of(context);
     final mine = entry.ownerId == state.me?.id;
-    final canDelete = mine || state.me?.isAdmin == true;
+    final canDelete = mine || state.isAdminOf(entry.sectionId);
     if (!canDelete) {
       showToast(context, 'Only the creator or a section admin can remove this.', isError: true);
       return;

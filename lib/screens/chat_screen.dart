@@ -85,7 +85,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       _controller.clear();
       _scrollToBottom();
-      showToast(context, 'Shared with your section');
+      showToast(context, 'Shared with ${state.chatSection?.name ?? 'your group'}');
     } catch (e) {
       if (!mounted) return;
       showToast(context, 'Upload failed: $e', isError: true);
@@ -122,6 +122,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final state = HiveScope.of(context);
     if (state.section == null) return const _NoGroupChat();
     final messages = state.messages;
+    final chatSection = state.chatSection;
+    final isActiveChat = chatSection?.id == state.me?.sectionId;
+    final memberCount = isActiveChat
+        ? state.sectionMembers.length
+        : (chatSection?.memberCount ?? 0);
     final adminIds = {
       for (final p in state.people)
         if (p.isAdmin) p.id,
@@ -157,7 +162,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          state.section?.name ?? 'Your section',
+                          chatSection?.name ?? state.section?.name ?? 'Your section',
                           style: const TextStyle(
                             fontSize: 16.5,
                             fontWeight: FontWeight.w800,
@@ -165,22 +170,28 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                         ),
                         Text(
-                          '${state.sectionMembers.length} members · live',
+                          '$memberCount members · live',
                           style: const TextStyle(color: Hive.muted, fontSize: 11.5),
                         ),
                       ],
                     ),
                   ),
                   Pill(
-                    label: state.me?.isAdmin == true ? 'Admin' : 'Student',
-                    color: state.me?.isAdmin == true ? Hive.orange : Hive.muted,
-                    icon: state.me?.isAdmin == true
+                    label: state.isAdminOf(chatSection?.id) ? 'Admin' : 'Student',
+                    color: state.isAdminOf(chatSection?.id) ? Hive.orange : Hive.muted,
+                    icon: state.isAdminOf(chatSection?.id)
                         ? Icons.verified_outlined
                         : Icons.badge_outlined,
                   ),
                 ],
               ),
             ),
+            if (state.chatGroups.length > 1)
+              _ChatGroupTabs(
+                groups: state.chatGroups,
+                selectedId: chatSection?.id,
+                onSelect: (id) => state.openChat(id),
+              ),
             const Divider(height: 1),
             Expanded(
               child: messages.isEmpty
@@ -244,7 +255,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         maxLines: 4,
                         textCapitalization: TextCapitalization.sentences,
                         decoration: InputDecoration(
-                          hintText: 'Message your section…',
+                          hintText: 'Message ${chatSection?.name ?? 'your section'}…',
                           contentPadding:
                               const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           border: OutlineInputBorder(
@@ -291,6 +302,54 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
+}
+
+/// One chip per group you belong to. Tapping a chip opens that group's chat,
+/// so you can read and post in more than one group without switching the app.
+class _ChatGroupTabs extends StatelessWidget {
+  const _ChatGroupTabs({
+    required this.groups,
+    required this.selectedId,
+    required this.onSelect,
+  });
+
+  final List<Section> groups;
+  final int? selectedId;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        children: [
+          for (final group in groups)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: Text(group.name),
+                selected: group.id == selectedId,
+                onSelected: (_) => onSelect(group.id),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                labelStyle: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: group.id == selectedId ? Colors.white : Hive.muted,
+                ),
+                selectedColor: Hive.primary,
+                backgroundColor: Hive.surface,
+                side: BorderSide(
+                  color: group.id == selectedId ? Hive.primary : Hive.line,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Shown in the Section tab while the student has not joined a group yet.
