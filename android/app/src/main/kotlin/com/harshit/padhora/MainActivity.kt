@@ -1,4 +1,4 @@
-package com.padhora.app
+package com.harshit.padhora
 
 import io.flutter.embedding.android.FlutterActivity
 
