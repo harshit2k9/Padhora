@@ -169,12 +169,15 @@ create table if not exists public.timetable (
   kind text not null default 'class' check (kind in ('class', 'study')),
   room text not null default '',
   is_shared boolean not null default false,
+  is_repeating boolean not null default true,
   created_at timestamptz not null default now(),
   check (end_min > start_min)
 );
 
 -- Older databases had a required section: personal slots are allowed now.
 alter table public.timetable alter column section_id drop not null;
+-- One-off study blocks (non-repeating) were added later.
+alter table public.timetable add column if not exists is_repeating boolean not null default true;
 
 alter table public.timetable enable row level security;
 

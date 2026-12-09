@@ -25,6 +25,7 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
   /// Groups that should get a shared slot. Empty means the open group only.
   final Set<int> _targets = <int>{};
   bool _saving = false;
+  bool _repeating = true;
   late Set<int> _days = {widget.initialWeekday};
 
   @override
@@ -90,6 +91,7 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
         room: _room.text,
         shareWithSection: _share,
         sectionIds: _targets.toList(),
+        repeating: _kind == 'study' ? _repeating : true,
       );
       if (!mounted) return;
       showToast(
@@ -230,6 +232,43 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                       ),
                   ],
                 ),
+                if (_kind == 'study') ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                    decoration: BoxDecoration(
+                      color: Hive.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Hive.line),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.repeat_rounded, color: Hive.muted, size: 19),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Repeat weekly',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              Text(
+                                'Off = a single one-off study block',
+                                style: TextStyle(color: Hive.muted, fontSize: 10.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _repeating,
+                          activeThumbColor: Hive.primary,
+                          onChanged: (v) => setState(() => _repeating = v),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Row(
                   children: [

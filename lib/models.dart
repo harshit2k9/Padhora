@@ -209,6 +209,8 @@ class TimetableEntry {
   final String kind; // 'class' | 'study'
   final String room;
   final bool isShared;
+  /// Study blocks can be one-off instead of repeating every week.
+  final bool isRepeating;
 
   const TimetableEntry({
     required this.id,
@@ -222,6 +224,7 @@ class TimetableEntry {
     required this.kind,
     required this.room,
     required this.isShared,
+    this.isRepeating = true,
   });
 
   bool get isStudy => kind == 'study';
@@ -241,6 +244,7 @@ class TimetableEntry {
         kind: asString(m['kind'], 'class'),
         room: asString(m['room']),
         isShared: asBool(m['is_shared']),
+        isRepeating: asBool(m['is_repeating'], true),
       );
 }
 
