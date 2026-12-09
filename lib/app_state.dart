@@ -468,6 +468,7 @@ class AppState extends ChangeNotifier {
         'kind': e.kind,
         'room': e.room,
         'is_shared': e.isShared,
+        'is_repeating': e.isRepeating,
       };
 
   Map<String, dynamic> _examJson(Exam e) => {
@@ -746,6 +747,7 @@ class AppState extends ChangeNotifier {
     required String room,
     required bool shareWithSection,
     List<int>? sectionIds,
+    bool repeating = true,
   }) async {
     if (me == null) return;
     busy = true;
@@ -774,6 +776,7 @@ class AppState extends ChangeNotifier {
             'kind': kind,
             'room': room.trim(),
             'is_shared': shared,
+            'is_repeating': repeating,
           });
         }
       }
@@ -1328,6 +1331,7 @@ class AppState extends ChangeNotifier {
               'kind': 'study',
               'room': '',
               'is_shared': false,
+              'is_repeating': true,
             })
         .toList()).select();
     for (var i = 0; i < inserted.length && i < pending.length; i++) {
