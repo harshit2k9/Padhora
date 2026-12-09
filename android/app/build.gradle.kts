@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.padhora.app"
+    namespace = "com.harshit.padhora"
     // Pin the SDK levels instead of following the Flutter default, which moves
     // to a new API level on every SDK release. GitHub Actions installs the
     // API 36 platform only, and every dependency in pubspec.yaml is pinned to
