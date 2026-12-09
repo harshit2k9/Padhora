@@ -24,7 +24,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.padhora.app"
+        applicationId = "com.harshit.padhora"
         multiDexEnabled = true
         // Flutter 3.50 requires Android 7.0 (API 24); the notifications and
         // Firebase plugins need at least API 23, so 24 is the safe floor.
