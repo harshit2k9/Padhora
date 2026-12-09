@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models.dart';
 import '../theme.dart';
@@ -23,31 +25,73 @@ class FocusTimerScreen extends StatefulWidget {
 
 class _FocusTimerScreenState extends State<FocusTimerScreen>
     with WidgetsBindingObserver {
-  static const _focusSeconds = 25 * 60;
-  static const _breakSeconds = 5 * 60;
   static const _minSavedMinutes = 5;
 
+  int _focusMinutes = 25;
+  int _breakMinutes = 5;
+  int get _focusSeconds => _focusMinutes * 60;
+  int get _breakSeconds => _breakMinutes * 60;
+
   Timer? _ticker;
-  int _secondsLeft = _focusSeconds;
+  int _secondsLeft = 25 * 60;
   int _focusedSeconds = 0;
   bool _running = false;
   bool _onBreak = false;
   bool _saving = false;
   bool _pausedBySystem = false;
+  bool _dndEnabled = false;
+  bool _keepScreenOn = true;
 
   int get _focusedMinutes => _focusedSeconds ~/ 60;
   bool get _canSave => _focusedMinutes >= _minSavedMinutes;
+
+  static const _channel = MethodChannel('padhora/focus');
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _secondsLeft = _focusSeconds;
+  }
+
+  Future<void> _setKeepScreenOn(bool on) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'on': on});
+    } catch (_) {}
+  }
+
+  Future<bool> _dndGranted() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>('dndGranted') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _requestDndAccess() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('requestDndAccess');
+    } catch (_) {}
+  }
+
+  Future<bool> _setDnd(bool on) async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>('setDnd', {'on': on}) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    unawaited(_setKeepScreenOn(false));
+    if (_dndEnabled) unawaited(_setDnd(false));
     super.dispose();
   }
 
@@ -66,12 +110,16 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     setState(() => _running = true);
+    if (_keepScreenOn) unawaited(_setKeepScreenOn(true));
+    if (_dndEnabled) unawaited(_setDnd(true));
   }
 
   void _pause() {
     _ticker?.cancel();
     _ticker = null;
     if (mounted) setState(() => _running = false);
+    unawaited(_setKeepScreenOn(false));
+    if (_dndEnabled) unawaited(_setDnd(false));
   }
 
   void _toggle() => _running ? _pause() : _start();
@@ -83,6 +131,76 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
       _secondsLeft = _focusSeconds;
       _onBreak = false;
     });
+  }
+
+  Future<void> _editTimings() async {
+    final focusController = TextEditingController(text: '$_focusMinutes');
+    final breakController = TextEditingController(text: '$_breakMinutes');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Hive.surfaceHi,
+        title: const Text('Edit session timings'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: focusController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Focus minutes'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: breakController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Break minutes'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final focus = int.tryParse(focusController.text.trim());
+    final brk = int.tryParse(breakController.text.trim());
+    if (focus == null || brk == null || focus < 1 || brk < 1) {
+      if (mounted) showToast(context, 'Enter valid minutes.', isError: true);
+      return;
+    }
+    setState(() {
+      _focusMinutes = focus;
+      _breakMinutes = brk;
+      if (!_running) {
+        _secondsLeft = _onBreak ? _breakSeconds : _focusSeconds;
+      }
+    });
+  }
+
+  Future<void> _toggleDnd() async {
+    if (!_dndEnabled) {
+      final granted = await _dndGranted();
+      if (!granted) {
+        await _requestDndAccess();
+        final nowGranted = await _dndGranted();
+        if (!nowGranted) {
+          if (mounted) showToast(context, 'Allow Do Not Disturb access in settings first.', isError: true);
+          return;
+        }
+      }
+    }
+    setState(() => _dndEnabled = !_dndEnabled);
+    if (_dndEnabled && _running) {
+      final ok = await _setDnd(true);
+      if (!ok && mounted) {
+        setState(() => _dndEnabled = false);
+        showToast(context, 'Could not enable DND.', isError: true);
+      }
+    } else if (!_dndEnabled && _running) {
+      await _setDnd(false);
+    }
   }
 
   void _tick() {
@@ -112,6 +230,8 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     if (!_canSave || _saving) return;
     final state = HiveScope.of(context);
     _pause();
+    unawaited(_setKeepScreenOn(false));
+    if (_dndEnabled) unawaited(_setDnd(false));
     setState(() => _saving = true);
     try {
       final points = await state.logFocusSession(
@@ -153,6 +273,23 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
             Navigator.of(context).pop();
           },
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Edit timings',
+            icon: const Icon(Icons.edit_rounded),
+            onPressed: _running ? null : _editTimings,
+          ),
+          IconButton(
+            tooltip: _dndEnabled ? 'DND on' : 'DND off',
+            icon: Icon(_dndEnabled ? Icons.do_not_disturb_on : Icons.do_not_disturb_off),
+            onPressed: _toggleDnd,
+          ),
+          IconButton(
+            tooltip: _keepScreenOn ? 'Screen stays on' : 'Screen may sleep',
+            icon: Icon(_keepScreenOn ? Icons.brightness_high_rounded : Icons.brightness_auto_rounded),
+            onPressed: () => setState(() => _keepScreenOn = !_keepScreenOn),
+          ),
+        ],
       ),
       body: SafeArea(
         child: ListView(

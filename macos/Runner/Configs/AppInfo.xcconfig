@@ -8,7 +8,7 @@
 PRODUCT_NAME = Padhora
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.padhora.padhora
+PRODUCT_BUNDLE_IDENTIFIER = com.harshit.padhora
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 Padhora. All rights reserved.

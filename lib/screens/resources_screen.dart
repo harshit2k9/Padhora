@@ -34,11 +34,11 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
     final state = HiveScope.of(context);
     final subjects = <String>{
       'All',
-      ...state.resources.map((r) => r.subject),
+      ...state.visibleResources.map((r) => r.subject),
     }.toList()
       ..sort();
 
-    final items = state.resources.where((r) {
+    final items = state.visibleResources.where((r) {
       final byCategory = r.category == _category;
       final bySubject = _subject == 'All' || r.subject == _subject;
       final q = _query.trim().toLowerCase();
@@ -77,6 +77,8 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
                       selected: _category,
                       onSelect: (c) => setState(() => _category = c),
                     ),
+                    const SizedBox(height: 12),
+                    const GroupFilterBar(),
                     if (state.groupIds.length > 1) ...[
                       const SizedBox(height: 10),
                       Text(

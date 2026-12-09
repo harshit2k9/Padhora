@@ -22,7 +22,10 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
   int _startMin = 19 * 60;
   int _endMin = 20 * 60;
   bool _share = false;
+  /// Groups that should get a shared slot. Empty means the open group only.
+  final Set<int> _targets = <int>{};
   bool _saving = false;
+  bool _repeating = true;
   late Set<int> _days = {widget.initialWeekday};
 
   @override
@@ -87,6 +90,8 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
         kind: _kind,
         room: _room.text,
         shareWithSection: _share,
+        sectionIds: _targets.toList(),
+        repeating: _kind == 'study' ? _repeating : true,
       );
       if (!mounted) return;
       showToast(
@@ -104,7 +109,7 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
   @override
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
-    final isAdmin = state.me?.isAdmin ?? false;
+    final isAdmin = state.isAdminOf(state.section?.id);
     final subjects = <String>{
       ...state.entries.map((e) => e.subject),
       ...state.exams.map((e) => e.subject),
@@ -227,6 +232,43 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                       ),
                   ],
                 ),
+                if (_kind == 'study') ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                    decoration: BoxDecoration(
+                      color: Hive.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Hive.line),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.repeat_rounded, color: Hive.muted, size: 19),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Repeat weekly',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              Text(
+                                'Off = a single one-off study block',
+                                style: TextStyle(color: Hive.muted, fontSize: 10.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _repeating,
+                          activeThumbColor: Hive.primary,
+                          onChanged: (v) => setState(() => _repeating = v),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Row(
                   children: [
@@ -291,6 +333,45 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                       ],
                     ),
                   ),
+                  if (_share && state.myGroups.length > 1) ...[
+                    const SizedBox(height: 12),
+                    const SectionLabel('Share with'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final group
+                            in state.myGroups.where((g) => state.isAdminOf(g.id)))
+                          FilterChip(
+                            label: Text(group.name),
+                            selected: _targets.isEmpty
+                                ? group.id == state.me?.sectionId
+                                : _targets.contains(group.id),
+                            onSelected: (_) => setState(() {
+                              final active = state.me?.sectionId;
+                              if (_targets.isEmpty && active != null) {
+                                _targets.add(active);
+                              }
+                              if (!_targets.remove(group.id)) {
+                                _targets.add(group.id);
+                              }
+                            }),
+                            labelStyle: const TextStyle(fontSize: 11),
+                            selectedColor: Hive.blue.withValues(alpha: 0.25),
+                            checkmarkColor: Hive.blue,
+                            backgroundColor: Hive.surface,
+                            side: const BorderSide(color: Hive.line),
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Only groups you administer can take a shared slot. The open group stays on unless you turn it off.',
+                      style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.4),
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 18),
                 Container(

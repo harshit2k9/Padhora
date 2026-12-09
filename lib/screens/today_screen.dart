@@ -77,6 +77,7 @@ class TodayScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 20),
+              const GroupFilterBar(),
               _PointsCard(state: state),
               const SizedBox(height: 14),
               _NextUpCard(entry: next),

@@ -169,12 +169,15 @@ create table if not exists public.timetable (
   kind text not null default 'class' check (kind in ('class', 'study')),
   room text not null default '',
   is_shared boolean not null default false,
+  is_repeating boolean not null default true,
   created_at timestamptz not null default now(),
   check (end_min > start_min)
 );
 
 -- Older databases had a required section: personal slots are allowed now.
 alter table public.timetable alter column section_id drop not null;
+-- One-off study blocks (non-repeating) were added later.
+alter table public.timetable add column if not exists is_repeating boolean not null default true;
 
 alter table public.timetable enable row level security;
 
@@ -1842,5 +1845,36 @@ begin
 end $$;
 grant execute on function public.accept_doubt_answer(uuid, uuid) to authenticated;
 
--- Chat stays per active group on purpose: messages_read / messages_insert
--- still use my_section(), so only the open group's conversation is loaded.
+-- Section 25 below replaces the earlier chat policies so that every group you
+-- belong to can be opened from the chat tab, not only the active one.
+
+-- ===============================================================
+-- 25. Chat in every group you belong to
+-- ===============================================================
+-- The app now shows a group switcher on the chat tab, so a student in two
+-- groups can read and post in both without changing the active group. Reading
+-- and writing stay limited to groups you are a member of. my_section() is kept
+-- as a fallback for rows from a database that predates section_memberships.
+drop policy if exists "messages_read" on public.messages;
+create policy "messages_read" on public.messages for select to authenticated
+  using (
+    public.is_section_member(section_id) or section_id = public.my_section()
+  );
+
+drop policy if exists "messages_insert" on public.messages;
+create policy "messages_insert" on public.messages for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and (public.is_section_member(section_id) or section_id = public.my_section())
+  );
+
+drop policy if exists "messages_delete" on public.messages;
+create policy "messages_delete" on public.messages for delete to authenticated
+  using (
+    user_id = auth.uid()
+    or (
+      public.is_section_member(section_id)
+      and public.my_section_role(section_id) = 'admin'
+    )
+    or (section_id = public.my_section() and public.my_role() = 'admin')
+  );

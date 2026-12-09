@@ -31,6 +31,22 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Pin the runner to exactly one Android platform: API 36. The app and
+      # every plugin compile against it (see android/app/build.gradle.kts and
+      # android/build.gradle.kts), so the build must not fall back to a newer
+      # platform that this machine does not have.
+      - name: Set up the Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Check the pinned Android SDK levels
+        run: |
+          echo "compileSdk must be 36:"
+          grep -n "compileSdk = 36" android/app/build.gradle.kts
+          echo "targetSdk must be 36:"
+          grep -n "targetSdk = 36" android/app/build.gradle.kts
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:

@@ -153,6 +153,77 @@ Color colorFromHex(String hex, [Color fallback = Hive.primary]) {
   return value == null ? fallback : Color(0xFF000000 | value);
 }
 
+/// Multi-select chips that choose which of your groups the merged screens
+/// show. All your groups are visible until you pick one, and tapping the only
+/// picked group again goes back to all of them. Hidden for one group or none.
+class GroupFilterBar extends StatelessWidget {
+  const GroupFilterBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
+    final groups = state.myGroups;
+    if (groups.length < 2) return const SizedBox.shrink();
+    final all = state.groupFilter.isEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: SizedBox(
+        height: 36,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            _GroupChip(
+              label: 'All ${groups.length} groups',
+              selected: all,
+              onTap: () => state.selectGroupFilter(null),
+            ),
+            for (final group in groups)
+              _GroupChip(
+                label: group.name,
+                selected: !all && state.groupFilter.contains(group.id),
+                onTap: () => state.selectGroupFilter(group.id),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupChip extends StatelessWidget {
+  const _GroupChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => onTap(),
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        labelStyle: TextStyle(
+          fontSize: 11,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: selected ? Colors.white : Hive.muted,
+        ),
+        selectedColor: Hive.primary,
+        backgroundColor: Hive.surface,
+        side: BorderSide(color: selected ? Hive.primary : Hive.line),
+      ),
+    );
+  }
+}
+
 class SectionLabel extends StatelessWidget {
   const SectionLabel(this.text, {super.key, this.trailing});
 

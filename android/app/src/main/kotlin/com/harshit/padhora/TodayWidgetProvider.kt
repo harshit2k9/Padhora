@@ -1,4 +1,4 @@
-package com.padhora.app
+package com.harshit.padhora
 
 import android.appwidget.AppWidgetManager
 import android.content.Context

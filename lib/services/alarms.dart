@@ -75,8 +75,10 @@ class AlarmService {
 
     for (final entry in entries) {
       final slot = nextOccurrence(entry.weekday, entry.startMin);
-      // Repeat for the next 3 weeks so a quiet week doesn't go silent.
-      for (var week = 0; week < 3; week++) {
+      // Non-repeating study blocks fire only once; repeating ones repeat for
+      // the next 3 weeks so a quiet week doesn't go silent.
+      final weeks = (entry.isStudy && !entry.isRepeating) ? 1 : 3;
+      for (var week = 0; week < weeks; week++) {
         final when = slot.add(Duration(days: 7 * week));
         if (entry.isStudy) {
           scheduled += await _schedule(
