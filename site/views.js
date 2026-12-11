@@ -91,7 +91,7 @@ Views.schedule = () => {
     label: WEEK_FULL[i],
     list: S.entries.filter((e) => asInt(e.weekday) === i + 1).sort((a, b) => asInt(a.start_min) - asInt(b.start_min)),
   }));
-  return `${pageHead('Schedule', 'Your week. Section classes show for everyone.', `<button class="btn small-btn" data-add-entry>+ Add slot</button>`)}
+  return `${pageHead('Schedule', 'Your week. Section classes show for everyone.', `<button class="btn small-btn ghost" data-export-ics>Export .ics</button><button class="btn small-btn" data-add-entry>+ Add slot</button>`)}
     ${grouped.map((day) => `<div class="section-title">${day.label}</div>
       ${day.list.length
         ? day.list.map((e) => slotHtml(e, dayKeyForWeekday(e.weekday))).join('')
@@ -99,6 +99,7 @@ Views.schedule = () => {
 };
 Views.mount.schedule = () => {
   $$('[data-add-entry]').forEach((b) => b.onclick = openEntryModal);
+  $$('[data-export-ics]').forEach((b) => b.onclick = exportCalendar);
   wireSlotActions();
 };
 function dayKeyForWeekday(weekday) {
@@ -522,9 +523,23 @@ Views.settings = () => `${pageHead('Settings', 'Profile, downloads and your data
       ${S.me.referral_code ? `<span class="pill" style="background:var(--surface-hi);color:var(--muted)">Referral ${esc(S.me.referral_code)}</span>` : ''}
     </div>
   </div>
+  <div class="section-title">Reminders</div>
+  <div class="card">
+    <div class="between">
+      <div class="grow"><b class="small">Class reminders in this browser</b>
+        <div class="small muted">Classes ring 30 minutes before and at the start. Study blocks ring at the start.</div>
+      </div>
+      <button class="btn small-btn ${remindersOn() ? 'ghost' : ''}" data-reminders="${remindersOn() ? 'off' : 'on'}">${remindersOn() ? 'On' : 'Turn on'}</button>
+    </div>
+    <p class="tiny muted" style="margin-top:10px">Reminders work while a Padhora tab is open. Allow notifications when your browser asks.${remindersOn() ? ' <button class="btn small-btn ghost" style="margin-left:6px" data-test-reminder>Send a test</button>' : ''}</p>
+  </div>
   <div class="section-title">Get the app</div>
   ${downloadsHtml()}
   <div class="section-title">Data</div>
+  <div class="card" style="margin-bottom:10px">
+    <div class="between"><div><b class="small">Export to calendar (.ics)</b><div class="small muted">Weekly classes, study blocks and upcoming exams.</div></div>
+      <button class="btn small-btn ghost" data-export-ics>Download</button></div>
+  </div>
   <div class="card">
     <div class="between"><div><b class="small">Archive semester</b><div class="small muted">Snapshot this term, then clear it. Lifetime points stay.</div></div>
       <button class="btn small-btn ghost" data-archive>Archive</button></div>
@@ -532,6 +547,9 @@ Views.settings = () => `${pageHead('Settings', 'Profile, downloads and your data
   <div class="section-title">Account</div>
   <button class="btn ghost block" data-signout>Sign out</button>`;
 Views.mount.settings = () => {
+  $$('[data-reminders]').forEach((b) => b.onclick = () => setReminders(b.dataset.reminders === 'on'));
+  $$('[data-test-reminder]').forEach((b) => b.onclick = testReminder);
+  $$('[data-export-ics]').forEach((b) => b.onclick = exportCalendar);
   $$('[data-edit-name]').forEach((b) => b.onclick = () => {
     openModal(`<h3>Your name</h3>
       <form id="name-form"><label class="field"><span>Name</span><input name="name" value="${esc(S.me.name)}" required></label>
@@ -626,15 +644,21 @@ function openTopicsModal(examId) {
         <div class="grow small" style="${t.done ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.title)}</div>
       </label>`).join('') : '<div class="small muted">No topics yet.</div>'}
     </div>
+    ${topics.some((t) => !t.done) ? `<div class="card tight" style="margin-top:12px">
+      <b class="small">Revision plan</b>
+      <div class="small muted" style="margin:3px 0 8px">Adds 45-minute study blocks in your free windows before the exam, and skips exam day.</div>
+      <button class="btn small-btn block" data-plan-exam="${esc(examId)}">Generate study blocks</button>
+    </div>` : ''}
     <div class="modal-actions"><button class="btn ghost grow" type="button" data-close="1">Close</button></div>`);
   $('#topics-form').onsubmit = (e) => {
     e.preventDefault();
-    addExamTopics(examId, new FormData(e.target).get('topics'));
+    addExamTopics(examId, new FormData(e.target).get('topics')).then(() => openTopicsModal(examId));
   };
   $$('[data-topic]').forEach((b) => b.onchange = () => {
     const t = topics.find((x) => x.id === b.dataset.topic);
-    if (t) toggleExamTopic(t);
+    if (t) toggleExamTopic(t).then(() => openTopicsModal(examId));
   });
+  $$('[data-plan-exam]').forEach((b) => b.onclick = () => generateRevisionPlan(b.dataset.planExam));
 }
 
 function openAssignmentModal() {
