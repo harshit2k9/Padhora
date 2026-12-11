@@ -1,0 +1,2 @@
+/* Padhora web — start. */
+boot();
