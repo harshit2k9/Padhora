@@ -1224,6 +1224,50 @@ create trigger message_mention_notify after insert on public.messages
   for each row execute function public.notify_message_mentions();
 
 -- ============================================================
+-- 21b. New chat message notifications
+--      A message used to notify only the classmates mentioned in it, so a
+--      normal chat message produced no notification and no push. Now every
+--      new message notifies the other members of that group. Mentioned
+--      students are skipped here because section 21 already tells them.
+--
+--      Push: keep the database webhook (Database → Webhooks → Insert on
+--      public.notifications) that calls the send-push Edge Function. This
+--      trigger only writes the row; the webhook delivers it to FCM.
+-- ============================================================
+create or replace function public.notify_new_message()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_name text;
+  v_body text;
+begin
+  select name into v_name from public.profiles where id = new.user_id;
+  v_body := case
+    when btrim(coalesce(new.body, '')) <> '' then left(new.body, 160)
+    else 'Sent a file · ' || coalesce(new.file_name, 'study material')
+  end;
+
+  insert into public.notifications (user_id, title, body, kind, link)
+  select m.user_id,
+         coalesce(v_name, 'A classmate') || ' in your section chat',
+         v_body,
+         'chat',
+         'chat'
+    from public.section_memberships m
+   where m.section_id = new.section_id
+     and m.user_id <> new.user_id
+     -- Mentioned students get the sharper "You were mentioned" row only.
+     and not exists (
+       select 1 from public.profiles p
+        where p.id = m.user_id
+          and coalesce(new.body, '') ilike '%@' || split_part(p.name, ' ', 1) || '%'
+     );
+  return new;
+end $$;
+drop trigger if exists message_notify on public.messages;
+create trigger message_notify after insert on public.messages
+  for each row execute function public.notify_new_message();
+
+-- ============================================================
 -- 22. Point reversals on delete
 --     Awards happen when a slot/assignment is completed, so deleting the
 --     completed row has to take the points back. Otherwise a student can

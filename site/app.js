@@ -1,0 +1,893 @@
+/* Padhora web — core: Supabase, state, auth, loading, actions, shell. */
+
+const SUPABASE_URL = 'https://bwllqdzalcuhadsxxjzs.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_BeHfjeWSQoL1zDsNg3df1A_hn8XBkRu';
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
+
+const ANDROID_URL = 'https://drive.google.com/file/d/1apBMTB49QSscOHErNt_2BkXgRboe0Fje/view?usp=drivesdk';
+const IOS_URL = 'https://github.com/harshit2k9/study-application';
+
+const S = {
+  session: null,
+  me: null,
+  groups: [],
+  active: null,
+  entries: [],
+  completions: [],
+  exams: [],
+  assignments: [],
+  attendance: [],
+  notifications: [],
+  people: [],
+  resources: [],
+  upvotes: new Set(),
+  doubts: [],
+  answers: [],
+  members: [],
+  messages: [],
+  achievements: [],
+  myBadges: new Set(),
+  examTopics: [],
+  weekly: {},
+  pointsByDay: {},
+  view: 'today',
+  chatId: null,
+  loading: true,
+  authTab: 'in',
+  authBusy: false,
+  authError: '',
+  filter: new Set(),
+  rankScope: 'group',
+  resourceCat: 'all',
+  notifChannel: null,
+  chatChannel: null,
+  focusLeft: 25 * 60,
+  focusTimer: null,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+const PALETTE = ['#7c5cff', '#22c1a6', '#ff8a4c', '#ff5d8f', '#4c9aff', '#f5c451', '#a78bfa'];
+
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function asInt(v) { const n = parseInt(v, 10); return Number.isFinite(n) ? n : 0; }
+function dayKey(d) {
+  const x = d instanceof Date ? d : new Date(d);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`;
+}
+function parseDay(key) { const [y, m, d] = String(key).split('-').map(Number); return new Date(y, m - 1, d); }
+function fmtMin(min) {
+  const h = Math.floor(min / 60) % 24, m = min % 60;
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${hh}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+function fmtRange(a, b) { return `${fmtMin(a)} – ${fmtMin(b)}`; }
+function toMin(value) { const [h, m] = String(value || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+function toTimeValue(min) { return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`; }
+function weekdayIndex(d) { return (d.getDay() + 6) % 7; }
+const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEK_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function prettyDay(date) {
+  const d = new Date(date);
+  const today = new Date();
+  const diff = Math.round((parseDay(dayKey(d)) - parseDay(dayKey(today))) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function prettyDate(date) { return new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
+function relative(date) {
+  const diff = Math.round((Date.now() - new Date(date).getTime()) / 1000);
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+  return new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+function subjectColor(name) {
+  let h = 0;
+  for (const ch of String(name || 'x')) h = (h * 31 + ch.charCodeAt(0)) & 0x7fffffff;
+  return PALETTE[h % PALETTE.length];
+}
+function avatarHtml(name, color, size = 34) {
+  const initials = String(name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+  return `<div class="avatar" style="width:${size}px;height:${size}px;background:${color || '#7c5cff'};font-size:${Math.round(size * 0.36)}px">${esc(initials)}</div>`;
+}
+function toast(message, isError = false) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (isError ? ' err' : '');
+  el.textContent = message;
+  $('#toast-root').appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+function errorText(error) {
+  if (!error) return 'Something went wrong.';
+  const msg = error.message || String(error);
+  if (/Invalid login credentials/i.test(msg)) return 'Email or password is wrong.';
+  if (/already registered/i.test(msg)) return 'This email is already registered. Sign in instead.';
+  if (/Email not confirmed/i.test(msg)) return 'Confirm the link we emailed you, then sign in.';
+  if (/row-level security|permission denied/i.test(msg)) return 'You do not have permission for that action.';
+  if (/Failed to fetch|NetworkError/i.test(msg)) return 'No connection. Try again when you are online.';
+  return msg.replace(/^.*?:\s*/, '');
+}
+
+/* ---------------------------------------------------------------- auth */
+async function boot() {
+  sb.auth.onAuthStateChange((event, session) => {
+    const wasIn = Boolean(S.session);
+    S.session = session;
+    if (session && !wasIn) loadAll();
+    if (!session && wasIn) { resetState(); render(); }
+  });
+  S.session = (await sb.auth.getSession()).data.session;
+  if (S.session) await loadAll(); else { S.loading = false; render(); }
+}
+
+function resetState() {
+  S.me = null; S.groups = []; S.active = null; S.entries = []; S.completions = [];
+  S.exams = []; S.assignments = []; S.attendance = []; S.notifications = []; S.people = [];
+  S.resources = []; S.upvotes = new Set(); S.doubts = []; S.answers = []; S.members = [];
+  S.messages = []; S.achievements = []; S.myBadges = new Set(); S.examTopics = [];
+  S.weekly = {}; S.pointsByDay = {}; S.chatId = null; S.view = 'today'; S.filter = new Set();
+  if (S.notifChannel) { sb.removeChannel(S.notifChannel); S.notifChannel = null; }
+  if (S.chatChannel) { sb.removeChannel(S.chatChannel); S.chatChannel = null; }
+}
+
+async function signIn(email, password) {
+  S.authBusy = true; S.authError = ''; render();
+  const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+  S.authBusy = false;
+  if (error) { S.authError = errorText(error); render(); }
+}
+async function signUp(name, email, password, referral) {
+  S.authBusy = true; S.authError = ''; render();
+  const meta = { name: name.trim() };
+  if (referral.trim()) meta.referral_code = referral.trim().toUpperCase();
+  const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { data: meta } });
+  S.authBusy = false;
+  if (error) { S.authError = errorText(error); render(); return; }
+  if (!data.session) {
+    S.authError = `Almost there! Confirm the link we emailed to ${email.trim()}, then sign in.`;
+    S.authTab = 'in';
+    render();
+    return;
+  }
+  await loadAll();
+}
+async function signOut() {
+  await sb.auth.signOut();
+  resetState();
+  S.loading = false;
+  render();
+}
+
+/* --------------------------------------------------------------- load */
+async function loadAll() {
+  if (!S.session) return;
+  S.loading = S.me == null;
+  render();
+  try {
+    const uid = S.session.user.id;
+    let row = null;
+    for (let i = 0; i < 3 && !row; i++) {
+      const res = await sb.from('profiles').select('*').eq('id', uid).maybeSingle();
+      row = res.data;
+      if (!row) await new Promise((r) => setTimeout(r, 400));
+    }
+    if (!row) {
+      const meta = S.session.user.user_metadata || {};
+      await sb.from('profiles').upsert({
+        id: uid,
+        name: meta.name || (S.session.user.email || 'Student').split('@')[0],
+        email: S.session.user.email,
+        referral_code: 'HIVE' + uid.slice(0, 6).toUpperCase(),
+      });
+      row = (await sb.from('profiles').select('*').eq('id', uid).single()).data;
+    }
+    S.me = row;
+
+    const groups = await sb.rpc('my_groups');
+    S.groups = Array.isArray(groups.data) ? groups.data : [];
+    S.active = S.groups.find((g) => g.is_active) || S.groups[0] || null;
+
+    await loadWorkspace();
+    await refreshNotifications();
+    subscribeNotifications();
+  } catch (e) {
+    toast(errorText(e), true);
+  }
+  S.loading = false;
+  render();
+}
+
+function groupIds() {
+  const ids = S.groups.map((g) => g.id);
+  return ids.length ? ids : (S.me && S.me.section_id ? [S.me.section_id] : []);
+}
+
+async function loadWorkspace() {
+  const uid = S.session.user.id;
+  const ids = groupIds();
+
+  const entryQuery = sb.from('timetable').select('*');
+  const scope = ids.length
+    ? `owner_id.eq.${uid},and(is_shared.eq.true,section_id.in.(${ids.join(',')}))`
+    : `owner_id.eq.${uid}`;
+  const [entries, completions, exams, assignments, feedback, attendance, people, weekly, events] = await Promise.all([
+    entryQuery.or(scope).order('weekday').order('start_min'),
+    sb.from('completions').select('entry_id,on_date,done').eq('user_id', uid),
+    ids.length ? sb.from('exams').select('*').in('section_id', ids).order('exam_date') : Promise.resolve({ data: [] }),
+    ids.length ? sb.from('assignments').select('*').in('section_id', ids).order('due_at') : Promise.resolve({ data: [] }),
+    sb.from('submissions').select('assignment_id').eq('user_id', uid),
+    sb.from('attendance').select('*').eq('user_id', uid).order('on_date', { ascending: false }),
+    sb.from('profiles').select('*').order('points', { ascending: false }),
+    sb.rpc('weekly_points'),
+    sb.from('points_events').select('delta,created_at').eq('user_id', uid)
+      .gte('created_at', dayKey(new Date(Date.now() - 14 * 86400000))),
+  ]);
+
+  S.entries = entries.data || [];
+  const done = (completions.data || []).filter((r) => r.done !== false).map((r) => `${r.entry_id}|${String(r.on_date).slice(0, 10)}`);
+  S.completions = done;
+  S.exams = exams.data || [];
+  S.assignments = (assignments.data || []).map((a) => ({
+    ...a, submitted: (feedback.data || []).some((f) => f.assignment_id === a.id),
+  }));
+  S.attendance = attendance.data || [];
+  S.people = people.data || [];
+  S.weekly = {};
+  (Array.isArray(weekly.data) ? weekly.data : []).forEach((r) => { S.weekly[r.user_id] = asInt(r.points); });
+  S.pointsByDay = {};
+  (events.data || []).forEach((e) => {
+    const key = dayKey(new Date(e.created_at));
+    S.pointsByDay[key] = (S.pointsByDay[key] || 0) + asInt(e.delta);
+  });
+
+  await Promise.all([loadResources(), loadDoubts(), loadBadges(), loadExamTopics(), loadMembers()]);
+  if (!S.chatId || !ids.includes(S.chatId)) S.chatId = S.active ? S.active.id : null;
+  if (S.chatId) await loadMessages(S.chatId);
+}
+
+async function refreshPoints() {
+  const { data } = await sb.from('profiles').select('*').eq('id', S.session.user.id).single();
+  if (data) S.me = data;
+}
+
+async function refreshNotifications() {
+  const { data } = await sb.from('notifications').select('*')
+    .eq('user_id', S.session.user.id).order('created_at', { ascending: false }).limit(60);
+  S.notifications = data || [];
+  updateUnreadBadges();
+}
+
+function subscribeNotifications() {
+  if (S.notifChannel) return;
+  S.notifChannel = sb.channel('notif-' + S.session.user.id)
+    .on('postgres_changes', {
+      event: 'INSERT', schema: 'public', table: 'notifications',
+      filter: `user_id=eq.${S.session.user.id}`,
+    }, (payload) => {
+      S.notifications.unshift(payload.new);
+      updateUnreadBadges();
+      toast(payload.new.title);
+      if (S.view === 'notifications') render();
+    })
+    .subscribe();
+}
+
+function updateUnreadBadges() {
+  const unread = S.notifications.filter((n) => !n.is_read).length;
+  $$('[data-unread]').forEach((el) => {
+    el.textContent = unread > 9 ? '9+' : String(unread);
+    el.classList.toggle('hidden', unread === 0);
+  });
+}
+
+async function loadResources() {
+  const ids = groupIds();
+  if (!ids.length) { S.resources = []; return; }
+  const [res, votes] = await Promise.all([
+    sb.from('resources').select('*').in('section_id', ids).order('created_at', { ascending: false }),
+    sb.from('resource_upvotes').select('resource_id').eq('user_id', S.session.user.id),
+  ]);
+  S.resources = res.data || [];
+  S.upvotes = new Set((votes.data || []).map((v) => v.resource_id));
+}
+
+async function loadDoubts() {
+  const ids = groupIds();
+  if (!ids.length) { S.doubts = []; S.answers = []; return; }
+  const res = await sb.from('doubts').select('*').in('section_id', ids).order('created_at', { ascending: false }).limit(100);
+  S.doubts = res.data || [];
+  if (S.doubts.length) {
+    const ans = await sb.from('doubt_answers').select('*').in('doubt_id', S.doubts.map((d) => d.id)).order('created_at');
+    S.answers = ans.data || [];
+  } else S.answers = [];
+}
+
+async function loadBadges() {
+  const [badges, mine] = await Promise.all([
+    sb.from('badges').select('*').order('sort'),
+    sb.from('user_badges').select('badge_code').eq('user_id', S.session.user.id),
+  ]);
+  S.achievements = badges.data || [];
+  S.myBadges = new Set((mine.data || []).map((b) => b.badge_code));
+}
+
+async function loadExamTopics() {
+  const res = await sb.from('exam_topics').select('*').eq('user_id', S.session.user.id);
+  S.examTopics = res.data || [];
+}
+
+async function loadMembers() {
+  if (!S.active) { S.members = []; return; }
+  const res = await sb.rpc('section_members', { p_section: S.active.id });
+  S.members = Array.isArray(res.data) ? res.data : [];
+}
+
+async function loadMessages(sectionId) {
+  const res = await sb.from('messages').select('*').eq('section_id', sectionId)
+    .order('created_at', { ascending: false }).limit(120);
+  S.messages = (res.data || []).slice().reverse();
+  subscribeChat(sectionId);
+}
+
+function subscribeChat(sectionId) {
+  if (S.chatChannel) { sb.removeChannel(S.chatChannel); S.chatChannel = null; }
+  S.chatChannel = sb.channel('chat-' + sectionId)
+    .on('postgres_changes', {
+      event: 'INSERT', schema: 'public', table: 'messages',
+      filter: `section_id=eq.${sectionId}`,
+    }, (payload) => {
+      if (S.chatId !== sectionId) return;
+      S.messages.push(payload.new);
+      if (S.view === 'section') renderMessagesOnly();
+    })
+    .subscribe();
+}
+
+/* ------------------------------------------------------------- actions */
+function guard(fn) {
+  return async (...args) => {
+    try { await fn(...args); }
+    catch (e) { toast(errorText(e), true); }
+  };
+}
+
+const openChat = guard(async (id) => {
+  if (S.chatId === id) return;
+  S.chatId = id;
+  await loadMessages(id);
+  render();
+});
+
+const sendMessage = guard(async (text) => {
+  const body = text.trim();
+  if (!body || !S.chatId) return;
+  const { error } = await sb.from('messages').insert({
+    section_id: S.chatId, user_id: S.me.id, body,
+  });
+  if (error) throw error;
+  await refreshPoints().catch(() => {});
+});
+
+const sendChatFile = guard(async (file) => {
+  if (!file || !S.chatId) return;
+  if (file.size > 15 * 1024 * 1024) { toast('Keep study material under 15 MB.', true); return; }
+  const safe = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
+  const path = `${S.chatId}/${Date.now()}_${safe}`;
+  const { error } = await sb.storage.from('materials').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: true });
+  if (error) throw error;
+  const url = sb.storage.from('materials').getPublicUrl(path).data.publicUrl;
+  const box = $('#chat-text');
+  const note = box ? box.value.trim() : '';
+  const ins = await sb.from('messages').insert({
+    section_id: S.chatId, user_id: S.me.id, body: note, file_url: url, file_name: file.name,
+  });
+  if (ins.error) throw ins.error;
+  if (box) box.value = '';
+});
+
+const toggleComplete = guard(async (entryId, key) => {
+  const marker = `${entryId}|${key}`;
+  const isDone = S.completions.includes(marker);
+  if (isDone) {
+    await sb.from('completions').update({ done: false }).eq('user_id', S.me.id).eq('entry_id', entryId).eq('on_date', key);
+    S.completions = S.completions.filter((m) => m !== marker);
+  } else {
+    const { error } = await sb.from('completions').upsert({
+      user_id: S.me.id, entry_id: entryId, on_date: key, done: true,
+    }, { onConflict: 'user_id,entry_id,on_date' });
+    if (error) throw error;
+    S.completions.push(marker);
+  }
+  await Promise.all([refreshPoints(), loadBadges()]);
+  render();
+});
+
+const addEntry = guard(async (data) => {
+  const shared = data.shared && S.me.section_id;
+  const rows = data.weekdays.map((day) => ({
+    owner_id: shared ? null : S.me.id,
+    section_id: S.me.section_id,
+    subject: data.subject, topic: data.topic, weekday: day,
+    start_min: data.startMin, end_min: data.endMin, kind: data.kind,
+    room: data.room, is_shared: shared, is_repeating: true,
+  }));
+  const { error } = await sb.from('timetable').insert(rows);
+  if (error) throw error;
+  S.entries = (await sb.from('timetable').select('*').or(`owner_id.eq.${S.me.id},and(is_shared.eq.true,section_id.in.(${groupIds().join(',')}))`).order('weekday').order('start_min')).data || [];
+  closeModal();
+  toast('Added to your timetable.');
+  render();
+});
+
+const deleteEntry = guard(async (id) => {
+  const { error } = await sb.from('timetable').delete().eq('id', id);
+  if (error) throw error;
+  S.entries = S.entries.filter((e) => e.id !== id);
+  closeModal();
+  toast('Slot removed.');
+  render();
+});
+
+const addExam = guard(async (data) => {
+  const { error } = await sb.from('exams').insert({
+    section_id: S.active.id, subject: data.subject, title: data.title,
+    exam_date: data.date, start_time: toTimeValue(data.startMin) + ':00',
+    duration_min: data.durationMin, room: data.room, created_by: S.me.id,
+  });
+  if (error) throw error;
+  S.exams = (await sb.from('exams').select('*').in('section_id', groupIds()).order('exam_date')).data || [];
+  closeModal();
+  render();
+});
+
+const deleteExam = guard(async (id) => {
+  const { error } = await sb.from('exams').delete().eq('id', id);
+  if (error) throw error;
+  S.exams = S.exams.filter((e) => e.id !== id);
+  toast('Exam removed.');
+  render();
+});
+
+const addAssignment = guard(async (data) => {
+  const { error } = await sb.from('assignments').insert({
+    section_id: S.active.id, subject: data.subject, title: data.title,
+    details: data.details, due_at: new Date(data.dueAt).toISOString(), created_by: S.me.id,
+  });
+  if (error) throw error;
+  S.assignments = (await sb.from('assignments').select('*').in('section_id', groupIds()).order('due_at')).data || [];
+  closeModal();
+  render();
+});
+
+const submitAssignment = guard(async (assignment) => {
+  const { error } = await sb.from('submissions').upsert({
+    assignment_id: assignment.id, user_id: S.me.id,
+  }, { onConflict: 'assignment_id,user_id' });
+  if (error) throw error;
+  assignment.submitted = true;
+  await refreshPoints();
+  toast('Assignment marked as submitted.');
+  render();
+});
+
+const markAttendance = guard(async (subject, key, status) => {
+  const { error } = await sb.from('attendance').upsert({
+    user_id: S.me.id, subject, on_date: key, status,
+  }, { onConflict: 'user_id,subject,on_date' });
+  if (error) throw error;
+  S.attendance = (await sb.from('attendance').select('*').eq('user_id', S.me.id).order('on_date', { ascending: false })).data || [];
+  await refreshPoints();
+  toast(status === 'present' ? 'Attendance marked present. +5 points.' : 'Attendance updated.');
+  render();
+});
+
+const uploadResource = guard(async (file, data) => {
+  if (!file) throw new Error('Choose a file first.');
+  if (file.size > 15 * 1024 * 1024) throw new Error('Keep study material under 15 MB.');
+  const safe = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
+  const path = `resources/${S.active.id}/${Date.now()}_${safe}`;
+  const up = await sb.storage.from('materials').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: true });
+  if (up.error) throw up.error;
+  const url = sb.storage.from('materials').getPublicUrl(path).data.publicUrl;
+  const { error } = await sb.from('resources').insert({
+    section_id: S.active.id, uploaded_by: S.me.id, subject: data.subject,
+    category: data.category, title: data.title, file_path: path,
+    file_name: file.name, file_url: url,
+  });
+  if (error) throw error;
+  await loadResources();
+  closeModal();
+  toast('Resource shared with your section.');
+  render();
+});
+
+const toggleUpvote = guard(async (resource) => {
+  if (S.upvotes.has(resource.id)) {
+    await sb.from('resource_upvotes').delete().eq('resource_id', resource.id).eq('user_id', S.me.id);
+    S.upvotes.delete(resource.id);
+    resource.upvotes = Math.max(0, asInt(resource.upvotes) - 1);
+  } else {
+    const { error } = await sb.from('resource_upvotes').insert({ resource_id: resource.id, user_id: S.me.id });
+    if (error) throw error;
+    S.upvotes.add(resource.id);
+    resource.upvotes = asInt(resource.upvotes) + 1;
+  }
+  render();
+});
+
+const askDoubt = guard(async (data) => {
+  const { error } = await sb.from('doubts').insert({
+    section_id: S.active.id, user_id: S.me.id, subject: data.subject,
+    title: data.title, body: data.body,
+  });
+  if (error) throw error;
+  await loadDoubts();
+  closeModal();
+  toast('Doubt posted.');
+  render();
+});
+
+const answerDoubt = guard(async (doubtId, body) => {
+  if (!body.trim()) return;
+  const { error } = await sb.from('doubt_answers').insert({ doubt_id: doubtId, user_id: S.me.id, body: body.trim() });
+  if (error) throw error;
+  await loadDoubts();
+  render();
+  openDoubt(doubtId);
+});
+
+const acceptAnswer = guard(async (doubtId, answerId) => {
+  const { error } = await sb.rpc('accept_doubt_answer', { p_doubt: doubtId, p_answer: answerId });
+  if (error) throw error;
+  await loadDoubts();
+  render();
+  openDoubt(doubtId);
+});
+
+const addExamTopics = guard(async (examId, text) => {
+  const titles = text.split('\n').map((t) => t.trim()).filter(Boolean);
+  if (!titles.length) return;
+  const { error } = await sb.from('exam_topics').insert(titles.map((t) => ({ exam_id: examId, user_id: S.me.id, title: t })));
+  if (error) throw error;
+  await loadExamTopics();
+  await loadExamTopics();
+  toast(`${titles.length} topics added.`);
+  render();
+});
+
+const toggleExamTopic = guard(async (topic) => {
+  await sb.from('exam_topics').update({ done: !topic.done }).eq('id', topic.id);
+  await loadExamTopics();
+  render();
+});
+
+const switchGroup = guard(async (id) => {
+  const { error } = await sb.rpc('switch_section', { p_section: id });
+  if (error) throw error;
+  toast('Group switched.');
+  await loadAll();
+});
+
+const createGroup = guard(async (data) => {
+  const { data: code, error } = await sb.rpc('create_section', {
+    p_name: data.name, p_branch: data.branch, p_year: data.year, p_description: data.description,
+  });
+  if (error) throw error;
+  closeModal();
+  toast(`Group created. Invite code: ${code}`);
+  await loadAll();
+});
+
+const joinGroup = guard(async (code) => {
+  const { data: name, error } = await sb.rpc('join_section', { p_code: code });
+  if (error) throw error;
+  closeModal();
+  toast(`Joined ${name}.`);
+  await loadAll();
+});
+
+const leaveGroup = guard(async (id) => {
+  const { error } = await sb.rpc('leave_section', { p_section: id });
+  if (error) throw error;
+  toast('You left the group.');
+  await loadAll();
+});
+
+const markNotificationsRead = guard(async () => {
+  const unread = S.notifications.filter((n) => !n.is_read);
+  if (!unread.length) return;
+  S.notifications.forEach((n) => { n.is_read = true; });
+  updateUnreadBadges();
+  await sb.from('notifications').update({ is_read: true }).eq('user_id', S.me.id).in('id', unread.map((n) => n.id));
+});
+
+const saveName = guard(async (name) => {
+  const { error } = await sb.from('profiles').update({ name: name.trim() }).eq('id', S.me.id);
+  if (error) throw error;
+  S.me.name = name.trim();
+  closeModal();
+  toast('Name saved.');
+  render();
+});
+
+const archiveSemester = guard(async (label) => {
+  const { error } = await sb.rpc('archive_semester', { p_label: label || 'Semester' });
+  if (error) throw error;
+  closeModal();
+  toast('Semester archived.');
+  await loadAll();
+});
+
+const logFocus = guard(async (minutes) => {
+  if (minutes < 5) return;
+  const { error } = await sb.from('focus_sessions').insert({
+    user_id: S.me.id, subject: 'Focus session', on_date: dayKey(new Date()), minutes,
+  });
+  if (error) throw error;
+  await refreshPoints();
+  toast(`Logged ${minutes} focused minutes.`);
+  render();
+});
+
+/* ---------------------------------------------------------------- modal */
+function openModal(html) {
+  $('#modal-root').innerHTML = `<div class="modal-back" data-close="1"><div class="modal" data-modal="1">${html}</div></div>`;
+  document.body.style.overflow = 'hidden';
+}
+function closeModal() {
+  $('#modal-root').innerHTML = '';
+  document.body.style.overflow = '';
+}
+document.addEventListener('click', (e) => {
+  if (e.target.dataset && e.target.dataset.close) closeModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal();
+});
+
+/* ---------------------------------------------------------------- shell */
+const NAV = [
+  ['today', '⌂', 'Today'],
+  ['schedule', '▦', 'Schedule'],
+  ['section', '✦', 'Section'],
+  ['exams', '◈', 'Exams'],
+  ['assignments', '✎', 'Assignments'],
+  ['attendance', '✓', 'Attendance'],
+  ['resources', '▤', 'Resources'],
+  ['doubts', '?', 'Doubts'],
+  ['rank', '♛', 'Rank'],
+  ['stats', '◔', 'Stats'],
+  ['notifications', '◉', 'Alerts'],
+  ['groups', '◍', 'Groups'],
+  ['settings', '⚙', 'Settings'],
+];
+
+function render() {
+  if (S.loading) {
+    $('#app').innerHTML = `<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px">
+      <img src="logo.png" alt="Padhora" style="width:84px;height:84px;border-radius:24px;box-shadow:0 18px 60px rgba(124,92,255,.5)">
+      <div style="font-weight:800;font-size:20px">Padhora</div>
+      <div class="muted small">Loading your hive…</div></div>`;
+    return;
+  }
+  if (!S.session || !S.me) { renderAuth(); return; }
+  renderShell();
+}
+
+function renderAuth() {
+  const tab = S.authTab;
+  $('#app').innerHTML = `
+  <div class="auth-wrap">
+    <div class="auth-hero">
+      <div class="hero">
+        <div class="brand"><img src="logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
+        <h1>Plan your week.<br><span class="accent">Show up. Earn.</span></h1>
+        <p class="lede">Your study planner and section hub. Classes and study blocks, reminders, attendance, chat with your section, notes and PYQs, doubts and a live leaderboard.</p>
+        <div class="hero-points">
+          <div class="hp"><b>Auto alarms</b><span class="muted tiny">Study blocks ring on time.</span></div>
+          <div class="hp"><b>Section chat</b><span class="muted tiny">Notes, PYQs and doubts.</span></div>
+          <div class="hp"><b>Points and ranks</b><span class="muted tiny">Earn for real progress.</span></div>
+          <div class="hp"><b>Works on web</b><span class="muted tiny">Same account as the app.</span></div>
+        </div>
+      </div>
+      <div class="auth-card">
+        <h2>${tab === 'in' ? 'Welcome back' : 'Create your account'}</h2>
+        <p class="muted small">${tab === 'in' ? 'Use the same account as the Padhora app.' : 'Start solo, then join your section group.'}</p>
+        <div class="tabbar">
+          <button data-auth-tab="in" class="${tab === 'in' ? 'active' : ''}">Sign in</button>
+          <button data-auth-tab="up" class="${tab === 'up' ? 'active' : ''}">Sign up</button>
+        </div>
+        <form id="auth-form">
+          ${tab === 'up' ? `<label class="field"><span>Name</span><input name="name" required placeholder="Your name"></label>` : ''}
+          <label class="field"><span>Email</span><input name="email" type="email" required placeholder="you@college.edu"></label>
+          <label class="field"><span>Password</span><input name="password" type="password" required minlength="6" placeholder="At least 6 characters"></label>
+          ${tab === 'up' ? `<label class="field"><span>Referral code (optional)</span><input name="referral" placeholder="e.g. HIVE1234" style="text-transform:uppercase"></label>` : ''}
+          <button class="btn block" type="submit" ${S.authBusy ? 'disabled' : ''}>${S.authBusy ? 'Please wait…' : (tab === 'in' ? 'Sign in' : 'Create account')}</button>
+          <div class="form-error">${esc(S.authError)}</div>
+        </form>
+        <div class="auth-links">${tab === 'in' ? 'New here? Choose Sign up above.' : 'You and your friend get +100 points with a referral code.'}</div>
+      </div>
+    </div>
+    ${downloadsHtml()}
+  </div>`;
+
+  $$('[data-auth-tab]').forEach((b) => b.onclick = () => { S.authTab = b.dataset.authTab; S.authError = ''; render(); });
+  $('#auth-form').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (tab === 'in') signIn(f.get('email'), f.get('password'));
+    else signUp(f.get('name'), f.get('email'), f.get('password'), f.get('referral') || '');
+  };
+}
+
+function downloadsHtml() {
+  return `<div class="downloads">
+    <div class="dl-head"><h3>Get Padhora on your phone</h3><span class="muted small">Same account and data as the web app.</span></div>
+    <div class="dl-grid">
+      <a class="dl" href="${ANDROID_URL}" target="_blank" rel="noopener">
+        <div class="logo">🤖</div>
+        <div><b>Android APK</b><span>Android 7.0 and above</span></div>
+        <span class="tag">Download</span>
+      </a>
+      <a class="dl" href="${IOS_URL}" target="_blank" rel="noopener">
+        <div class="logo">🍎</div>
+        <div><b>iOS</b><span>Build from source today. App Store version soon.</span></div>
+        <span class="tag">Build</span>
+      </a>
+    </div>
+  </div>`;
+}
+
+function renderShell() {
+  if (!NAV.some(([id]) => id === S.view)) S.view = 'today';
+  const groupName = S.active ? S.active.name : 'No group yet';
+  const unread = S.notifications.filter((n) => !n.is_read).length;
+  const navHtml = NAV.map(([id, ico, label]) => `
+    <button class="nav-item ${S.view === id ? 'active' : ''}" data-view="${id}">
+      <span class="ico">${ico}</span><span>${label}</span>
+      ${id === 'notifications' && unread ? `<span class="badge" data-unread>${unread > 9 ? '9+' : unread}</span>` : (id === 'notifications' ? '<span class="badge hidden" data-unread>0</span>' : '')}
+    </button>`).join('');
+
+  $('#app').innerHTML = `
+  <div class="shell">
+    <aside class="side">
+      <div class="brand"><img src="logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
+      ${navHtml}
+      <div class="me">
+        ${avatarHtml(S.me.name, S.me.color, 36)}
+        <div class="grow">
+          <div class="ellipsis" style="font-weight:700;font-size:12.5px">${esc(S.me.name)}</div>
+          <div class="tiny muted ellipsis">${esc(groupName)}</div>
+        </div>
+      </div>
+    </aside>
+    <div class="main">
+      <div class="topbar">
+        <div class="row grow">
+          <b style="font-size:14px">${esc(S.active ? S.active.name : 'Padhora')}</b>
+          ${S.active ? `<span class="pill" style="background:var(--primary-soft);color:#cfc4ff">${esc(S.active.role || 'student')}</span>` : ''}
+        </div>
+        <div class="row">
+          <span class="pill" style="background:rgba(245,196,81,.14);color:var(--gold)">★ ${asInt(S.me.points)} pts</span>
+          <button class="icon-btn" data-view="notifications" title="Notifications">◉</button>
+        </div>
+      </div>
+      <nav class="mobile-nav">${NAV.map(([id, , label]) => `<button data-view="${id}" class="${S.view === id ? 'active' : ''}">${label}</button>`).join('')}</nav>
+      <div class="page" id="view"></div>
+    </div>
+  </div>`;
+
+  $$('[data-view]').forEach((b) => b.onclick = () => { S.view = b.dataset.view; render(); });
+  renderView();
+  updateUnreadBadges();
+}
+
+function renderView() {
+  const host = $('#view');
+  if (!host) return;
+  if (!S.active && !['groups', 'settings', 'notifications', 'schedule', 'today', 'stats', 'rank'].includes(S.view)) {
+    S.view = 'groups';
+  }
+  const fn = Views[S.view] || Views.today;
+  host.innerHTML = fn();
+  Views.mount && Views.mount[S.view] && Views.mount[S.view]();
+}
+
+function renderMessagesOnly() {
+  if (S.view !== 'section') return;
+  const host = $('#chat-scroll');
+  if (!host) return;
+  host.innerHTML = chatMessagesHtml();
+  const box = $('#chat-scroll');
+  box.scrollTop = box.scrollHeight;
+}
+
+function chatMessagesHtml() {
+  if (!S.messages.length) {
+    return `<div class="empty"><div class="big">💬</div><b>Say hello to your section</b>Share doubts, notes, PYQs and lab files. Everything here is visible only to your section.</div>`;
+  }
+  let out = '';
+  let lastDay = '';
+  for (const m of S.messages) {
+    const key = dayKey(new Date(m.created_at));
+    if (key !== lastDay) { out += `<div class="day-sep">${esc(prettyDay(m.created_at))}</div>`; lastDay = key; }
+    const mine = m.user_id === S.me.id;
+    const author = S.people.find((p) => p.id === m.user_id) || {};
+    const color = author.color || '#7c5cff';
+    out += `<div class="msg ${mine ? 'mine' : ''}">
+      ${mine ? '' : avatarHtml(author.name || 'Student', color, 28)}
+      <div class="bubble">
+        ${mine ? '' : `<div class="author" style="color:${color}">${esc(author.name || 'Student')}</div>`}
+        ${m.body ? `<div class="body">${esc(m.body)}</div>` : ''}
+        ${m.file_url ? `<a class="file-chip" href="${esc(m.file_url)}" target="_blank" rel="noopener">📄 <span class="ellipsis">${esc(m.file_name || 'Study material')}</span></a>` : ''}
+        <div class="time">${new Date(m.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</div>
+      </div>
+    </div>`;
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------- utils */
+function safeLink(url) {
+  return /^https?:\/\//i.test(String(url || '')) ? url : '#';
+}
+function myAttendanceSummary() {
+  const bySubject = {};
+  for (const row of S.attendance) {
+    if (row.status === 'cancelled' || row.status === 'pending') continue;
+    const s = bySubject[row.subject] || (bySubject[row.subject] = { subject: row.subject, present: 0, total: 0 });
+    s.total += 1;
+    if (row.status === 'present') s.present += 1;
+  }
+  return Object.values(bySubject).map((s) => ({ ...s, percent: s.total ? Math.round((s.present / s.total) * 100) : 0 }));
+}
+function streakDays() {
+  const days = new Set(S.completions.map((m) => m.split('|')[1]));
+  let streak = 0;
+  const cursor = new Date();
+  for (;;) {
+    const key = dayKey(cursor);
+    if (days.has(key)) { streak += 1; cursor.setDate(cursor.getDate() - 1); continue; }
+    if (streak === 0 && key === dayKey(new Date())) { cursor.setDate(cursor.getDate() - 1); continue; }
+    break;
+  }
+  return streak;
+}
+function entriesForDay(date) {
+  const idx = weekdayIndex(date) + 1;
+  return S.entries.filter((e) => asInt(e.weekday) === idx).sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
+}
+function isDoneToday(entry, key) { return S.completions.includes(`${entry.id}|${key}`); }
+function nextSlot() {
+  const now = new Date();
+  const key = dayKey(now);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const today = entriesForDay(now).filter((e) => asInt(e.end_min) > nowMin);
+  if (today.length) return { entry: today[0], key, today: true };
+  for (let i = 1; i <= 7; i++) {
+    const d = new Date(now); d.setDate(d.getDate() + i);
+    const list = entriesForDay(d);
+    if (list.length) return { entry: list[0], key: dayKey(d), today: false };
+  }
+  return null;
+}
+function groupMembers() {
+  if (S.members.length) return S.members;
+  if (!S.active) return [];
+  return S.people.filter((p) => p.section_id === S.active.id)
+    .map((p) => ({ id: p.id, name: p.name, email: p.email, role: p.role, points: p.points, is_me: p.id === S.me.id }));
+}
