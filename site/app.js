@@ -564,10 +564,230 @@ const addExamTopics = guard(async (examId, text) => {
   const { error } = await sb.from('exam_topics').insert(titles.map((t) => ({ exam_id: examId, user_id: S.me.id, title: t })));
   if (error) throw error;
   await loadExamTopics();
-  await loadExamTopics();
   toast(`${titles.length} topics added.`);
   render();
 });
+
+const generateRevisionPlan = guard(async (examId) => {
+  const exam = S.exams.find((e) => e.id === examId);
+  if (!exam) return;
+  const pending = S.examTopics.filter((t) => t.exam_id === examId && !t.done);
+  if (!pending.length) { toast('Add some unfinished topics first.', true); return; }
+  const slots = planRevision(pending.map((t) => t.title), parseDay(exam.exam_date), S.entries);
+  if (!slots.length) { toast('No free window before this exam. Free a slot and try again.', true); return; }
+  const { data: inserted, error } = await sb.from('timetable').insert(slots.map((s) => ({
+    owner_id: S.me.id, section_id: S.me.section_id, subject: exam.subject,
+    topic: s.topic, weekday: s.weekday, start_min: s.startMin, end_min: s.endMin,
+    kind: 'study', room: '', is_shared: false, is_repeating: true,
+  }))).select();
+  if (error) throw error;
+  for (let i = 0; i < (inserted || []).length && i < pending.length; i++) {
+    await sb.from('exam_topics').update({ scheduled_entry_id: inserted[i].id }).eq('id', pending[i].id);
+  }
+  await reloadEntries();
+  await loadExamTopics();
+  closeModal();
+  toast(`${slots.length} study block${slots.length === 1 ? '' : 's'} added before the exam.`);
+  render();
+});
+
+async function reloadEntries() {
+  const ids = groupIds();
+  const scope = ids.length
+    ? `owner_id.eq.${S.me.id},and(is_shared.eq.true,section_id.in.(${ids.join(',')}))`
+    : `owner_id.eq.${S.me.id}`;
+  const { data } = await sb.from('timetable').select('*').or(scope).order('weekday').order('start_min');
+  S.entries = data || [];
+}
+
+/* --------------------------------------------------------- reminders */
+const REMINDER_KEY = 'padhora_reminders';
+const FIRED_KEY = 'padhora_fired_reminders';
+
+function remindersOn() {
+  return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(REMINDER_KEY) === '1';
+}
+
+async function setReminders(on) {
+  if (!on) {
+    localStorage.setItem(REMINDER_KEY, '0');
+    toast('Browser reminders off.');
+    render();
+    return;
+  }
+  if (!('Notification' in window)) {
+    toast('This browser cannot show reminders.', true);
+    return;
+  }
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    toast('Allow notifications for this site in your browser settings.', true);
+    return;
+  }
+  localStorage.setItem(REMINDER_KEY, '1');
+  toast('Reminders on for this browser. Keep this tab open.');
+  checkReminders();
+  render();
+}
+
+function testReminder() {
+  if (!remindersOn()) { toast('Turn reminders on first.', true); return; }
+  try {
+    new Notification('Padhora reminders are on', { body: 'Classes ring 30 minutes before and at the start. Study blocks ring at the start.', icon: 'logo.png' });
+  } catch (e) { toast(errorText(e), true); }
+}
+
+function firedKeys() {
+  try { return new Set(JSON.parse(localStorage.getItem(FIRED_KEY) || '[]')); }
+  catch (_) { return new Set(); }
+}
+
+function checkReminders() {
+  if (!remindersOn() || !S.me) return;
+  const now = new Date();
+  const key = dayKey(now);
+  const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  const weekday = weekdayIndex(now) + 1;
+  const fired = firedKeys();
+  for (const entry of S.entries) {
+    if (asInt(entry.weekday) !== weekday) continue;
+    const start = asInt(entry.start_min);
+    const triggers = entry.kind === 'class'
+      ? [[start - 30, 'in 30 minutes'], [start, 'starting now']]
+      : [[start, 'starting now']];
+    for (const [at, label] of triggers) {
+      if (at < 0) continue;
+      const late = nowMin - at;
+      if (late < 0 || late > 4) continue;
+      const id = `${entry.id}|${key}|${at}`;
+      if (fired.has(id)) continue;
+      fired.add(id);
+      try {
+        new Notification(`${entry.subject} ${label}`, {
+          body: `${entry.topic || (entry.kind === 'study' ? 'Study block' : 'Class')}${entry.room ? ' · ' + entry.room : ''} · ${fmtMin(start)}`,
+          icon: 'logo.png', tag: id,
+        });
+      } catch (_) {}
+    }
+  }
+  const list = Array.from(fired).slice(-300);
+  localStorage.setItem(FIRED_KEY, JSON.stringify(list));
+}
+
+setInterval(checkReminders, 30000);
+
+/* ---------------------------------------------------- calendar export */
+function icsUtc(date) {
+  const d = new Date(date);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+}
+function icsEscape(value) {
+  return String(value || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+}
+function icsFold(line) {
+  const out = [];
+  let rest = line;
+  while (rest.length > 73) { out.push(rest.slice(0, 73)); rest = ' ' + rest.slice(73); }
+  out.push(rest);
+  return out;
+}
+function startOfWeek(date) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - weekdayIndex(d));
+  return d;
+}
+function buildIcs() {
+  const stamp = icsUtc(new Date());
+  const weekStart = startOfWeek(new Date());
+  const days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Padhora//Study planner//EN',
+    'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Padhora timetable',
+  ];
+  for (const e of S.entries) {
+    const day = new Date(weekStart);
+    day.setDate(day.getDate() + (asInt(e.weekday) - 1));
+    const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(asInt(e.start_min) / 60), asInt(e.start_min) % 60);
+    const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(asInt(e.end_min) / 60), asInt(e.end_min) % 60);
+    lines.push('BEGIN:VEVENT', `UID:slot-${e.id}@padhora`, `DTSTAMP:${stamp}`,
+      `DTSTART:${icsUtc(start)}`, `DTEND:${icsUtc(end)}`,
+      `SUMMARY:${icsEscape(e.subject + (e.topic ? ' · ' + e.topic : ''))}`,
+      `DESCRIPTION:${icsEscape((e.kind === 'study' ? 'Study block' : 'Class') + ' planned in Padhora')}`);
+    if (e.room) lines.push(`LOCATION:${icsEscape(e.room)}`);
+    lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${days[Math.min(6, Math.max(0, asInt(e.weekday) - 1))]}`, 'END:VEVENT');
+  }
+  for (const exam of S.exams) {
+    const [h, m] = String(exam.start_time || '09:00').split(':').map(Number);
+    const start = parseDay(exam.exam_date);
+    start.setHours(h || 0, m || 0, 0, 0);
+    const end = new Date(start.getTime() + (asInt(exam.duration_min) || 120) * 60000);
+    lines.push('BEGIN:VEVENT', `UID:exam-${exam.id}@padhora`, `DTSTAMP:${stamp}`,
+      `DTSTART:${icsUtc(start)}`, `DTEND:${icsUtc(end)}`,
+      `SUMMARY:${icsEscape('Exam · ' + exam.subject + (exam.title ? ' · ' + exam.title : ''))}`,
+      `DESCRIPTION:${icsEscape('Exam added in Padhora')}`);
+    if (exam.room) lines.push(`LOCATION:${icsEscape(exam.room)}`);
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR', '');
+  return lines.flatMap(icsFold).join('\r\n');
+}
+
+function exportCalendar() {
+  try {
+    const blob = new Blob([buildIcs()], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'padhora.ics';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast('Calendar file downloaded.');
+  } catch (e) {
+    toast(errorText(e), true);
+  }
+}
+
+/* --------------------------------------------------- revision planner */
+/// Spreads topics over free study windows from tomorrow until the exam.
+function planRevision(topics, examDate, entries, sessionMinutes = 45, dayStartMin = 540, dayEndMin = 1320, maxSessionsPerDay = 2) {
+  const pending = topics.map((t) => String(t || '').trim()).filter(Boolean);
+  if (!pending.length) return [];
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  start.setDate(start.getDate() + 1);
+  const end = new Date(examDate.getFullYear(), examDate.getMonth(), examDate.getDate());
+  const slots = [];
+  let topicIndex = 0;
+  for (let day = new Date(start); day <= end; day.setDate(day.getDate() + 1)) {
+    if (topicIndex >= pending.length) break;
+    if (day.getTime() === end.getTime()) break; // never on exam day
+    const weekday = weekdayIndex(day) + 1;
+    const dayEntries = entries.filter((e) => asInt(e.weekday) === weekday)
+      .sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
+    let cursor = dayStartMin;
+    let placed = 0;
+    for (const entry of dayEntries) {
+      if (placed >= maxSessionsPerDay) break;
+      while (cursor + sessionMinutes <= asInt(entry.start_min) && placed < maxSessionsPerDay) {
+        if (topicIndex >= pending.length) break;
+        slots.push({ weekday, startMin: cursor, endMin: cursor + sessionMinutes, topic: pending[topicIndex++] });
+        cursor += sessionMinutes + 15;
+        placed++;
+      }
+      cursor = Math.max(cursor, asInt(entry.end_min));
+    }
+    while (cursor + sessionMinutes <= dayEndMin && placed < maxSessionsPerDay && topicIndex < pending.length) {
+      slots.push({ weekday, startMin: cursor, endMin: cursor + sessionMinutes, topic: pending[topicIndex++] });
+      cursor += sessionMinutes + 15;
+      placed++;
+    }
+  }
+  return slots;
+}
 
 const toggleExamTopic = guard(async (topic) => {
   await sb.from('exam_topics').update({ done: !topic.done }).eq('id', topic.id);
