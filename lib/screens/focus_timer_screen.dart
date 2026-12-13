@@ -1,17 +1,19 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models.dart';
+import '../services/focus_native.dart';
 import '../theme.dart';
+import '../widgets/app_picker.dart';
 import '../widgets/common.dart';
 
-/// 25-minute focus blocks with 5-minute breaks. Only foreground time counts:
-/// leaving the app pauses the timer, so the minutes logged are real focus
-/// minutes. Points are calculated by the database from those minutes.
+/// Focus blocks with automatic Do Not Disturb, an always-on screen and
+/// optional background music. The timer counts wall-clock time, so it keeps
+/// running when the student leaves the app. Only time inside the app is not
+/// required: minutes are real focus minutes either way.
 class FocusTimerScreen extends StatefulWidget {
   const FocusTimerScreen({super.key, this.entry});
 
@@ -26,6 +28,7 @@ class FocusTimerScreen extends StatefulWidget {
 class _FocusTimerScreenState extends State<FocusTimerScreen>
     with WidgetsBindingObserver {
   static const _minSavedMinutes = 5;
+  static const _musicPref = 'focus_music_on';
 
   int _focusMinutes = 25;
   int _breakMinutes = 5;
@@ -38,88 +41,96 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
   bool _running = false;
   bool _onBreak = false;
   bool _saving = false;
-  bool _pausedBySystem = false;
-  bool _dndEnabled = false;
-  bool _keepScreenOn = true;
+  bool _dndOn = false;
+  bool _musicOn = false;
+  DateTime _lastTick = DateTime.now();
 
   int get _focusedMinutes => _focusedSeconds ~/ 60;
   bool get _canSave => _focusedMinutes >= _minSavedMinutes;
-
-  static const _channel = MethodChannel('padhora/focus');
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _secondsLeft = _focusSeconds;
+    _loadMusicPref();
   }
 
-  Future<void> _setKeepScreenOn(bool on) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod('setKeepScreenOn', {'on': on});
-    } catch (_) {}
-  }
-
-  Future<bool> _dndGranted() async {
-    if (!Platform.isAndroid) return true;
-    try {
-      return await _channel.invokeMethod<bool>('dndGranted') ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _requestDndAccess() async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod('requestDndAccess');
-    } catch (_) {}
-  }
-
-  Future<bool> _setDnd(bool on) async {
-    if (!Platform.isAndroid) return true;
-    try {
-      return await _channel.invokeMethod<bool>('setDnd', {'on': on}) ?? false;
-    } catch (_) {
-      return false;
-    }
+  Future<void> _loadMusicPref() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() => _musicOn = prefs.getBool(_musicPref) ?? false);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
-    unawaited(_setKeepScreenOn(false));
-    if (_dndEnabled) unawaited(_setDnd(false));
+    unawaited(FocusNative.setKeepScreenOn(false));
+    unawaited(FocusNative.setDnd(false));
+    unawaited(FocusNative.stopMusic());
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _running) {
-      _pause();
-      _pausedBySystem = true;
-    } else if (state == AppLifecycleState.resumed && _pausedBySystem) {
-      _pausedBySystem = false;
-      if (mounted) showToast(context, 'Timer paused while you were away');
+    if (state != AppLifecycleState.resumed) return;
+    // The timer runs in the background. Catch up when the app is back.
+    if (_running) _tick();
+    // Returned from the Do Not Disturb settings page: switch it on now.
+    if (_running && !_dndOn && FocusNative.isAndroid) unawaited(_turnOnDnd());
+  }
+
+  /// Spends [seconds] of wall-clock time on the current phase, rolling into
+  /// the next phase as needed. Returns a message when a block ends.
+  String? _advance(int seconds) {
+    var left = seconds;
+    var focusBlockDone = false;
+    var phaseChanged = false;
+    while (left > 0) {
+      if (_secondsLeft <= 0) {
+        if (!_onBreak) focusBlockDone = true;
+        _onBreak = !_onBreak;
+        _secondsLeft = _onBreak ? _breakSeconds : _focusSeconds;
+        phaseChanged = true;
+      }
+      final take = left < _secondsLeft ? left : _secondsLeft;
+      _secondsLeft -= take;
+      if (!_onBreak) _focusedSeconds += take;
+      left -= take;
     }
+    if (!phaseChanged) return null;
+    return focusBlockDone
+        ? 'Block done · take a $_breakMinutes min break'
+        : 'Break over · back to focus';
   }
 
   void _start() {
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-    setState(() => _running = true);
-    if (_keepScreenOn) unawaited(_setKeepScreenOn(true));
-    if (_dndEnabled) unawaited(_setDnd(true));
+    setState(() {
+      _running = true;
+      _lastTick = DateTime.now();
+    });
+    // Mandatory: the screen stays on for the whole focus session.
+    unawaited(FocusNative.setKeepScreenOn(true));
+    unawaited(_turnOnDnd());
+    if (_musicOn) unawaited(FocusNative.startMusic());
   }
 
   void _pause() {
+    if (_running) {
+      final seconds = DateTime.now().difference(_lastTick).inSeconds;
+      if (seconds > 0) _advance(seconds);
+    }
     _ticker?.cancel();
     _ticker = null;
+    final wasDndOn = _dndOn;
+    _dndOn = false;
     if (mounted) setState(() => _running = false);
-    unawaited(_setKeepScreenOn(false));
-    if (_dndEnabled) unawaited(_setDnd(false));
+    unawaited(FocusNative.setKeepScreenOn(false));
+    unawaited(FocusNative.stopMusic());
+    if (wasDndOn) unawaited(FocusNative.setDnd(false));
   }
 
   void _toggle() => _running ? _pause() : _start();
@@ -131,6 +142,51 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
       _secondsLeft = _focusSeconds;
       _onBreak = false;
     });
+  }
+
+  /// Focus mode always mutes alerts. The student grants the Android access
+  /// once; after that the app switches Do Not Disturb on and off itself.
+  Future<void> _turnOnDnd() async {
+    if (!FocusNative.isAndroid) return;
+    if (!await FocusNative.dndGranted()) {
+      await FocusNative.requestDndAccess();
+      if (!mounted) return;
+      showToast(
+        context,
+        'Allow Do Not Disturb access so focus can mute alerts.',
+        isError: true,
+      );
+      return;
+    }
+    final ok = await FocusNative.setDnd(true);
+    if (!mounted) return;
+    setState(() => _dndOn = ok);
+    if (!ok) showToast(context, 'Could not turn on Do Not Disturb.', isError: true);
+  }
+
+  Future<void> _toggleMusic() async {
+    setState(() => _musicOn = !_musicOn);
+    if (_musicOn && _running) {
+      await FocusNative.startMusic();
+    } else if (!_musicOn) {
+      await FocusNative.stopMusic();
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_musicPref, _musicOn);
+  }
+
+  Future<void> _chooseApps() async {
+    final state = HiveScope.of(context);
+    final picked = await showAppPicker(context, state.allowedApps);
+    if (picked == null) return;
+    await state.setAllowedApps(picked);
+    if (!mounted) return;
+    showToast(
+      context,
+      picked.isEmpty
+          ? 'No allowed apps. All screen time counts as distraction.'
+          : '${picked.length} app${picked.length == 1 ? '' : 's'} allowed during focus.',
+    );
   }
 
   Future<void> _editTimings() async {
@@ -179,59 +235,21 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     });
   }
 
-  Future<void> _toggleDnd() async {
-    if (!_dndEnabled) {
-      final granted = await _dndGranted();
-      if (!granted) {
-        await _requestDndAccess();
-        final nowGranted = await _dndGranted();
-        if (!nowGranted) {
-          if (mounted) showToast(context, 'Allow Do Not Disturb access in settings first.', isError: true);
-          return;
-        }
-      }
-    }
-    setState(() => _dndEnabled = !_dndEnabled);
-    if (_dndEnabled && _running) {
-      final ok = await _setDnd(true);
-      if (!ok && mounted) {
-        setState(() => _dndEnabled = false);
-        showToast(context, 'Could not enable DND.', isError: true);
-      }
-    } else if (!_dndEnabled && _running) {
-      await _setDnd(false);
-    }
-  }
-
   void _tick() {
-    if (_secondsLeft > 1) {
-      setState(() {
-        _secondsLeft--;
-        if (!_onBreak) _focusedSeconds++;
-      });
-      return;
-    }
-    final finishedBreak = _onBreak;
-    setState(() {
-      _onBreak = !_onBreak;
-      _secondsLeft = _onBreak ? _breakSeconds : _focusSeconds;
-    });
-    if (mounted) {
-      showToast(
-        context,
-        finishedBreak
-            ? 'Break over · back to focus'
-            : 'Block done · take a 5 min break',
-      );
-    }
+    if (!_running) return;
+    final now = DateTime.now();
+    final seconds = now.difference(_lastTick).inSeconds;
+    if (seconds <= 0) return;
+    _lastTick = now;
+    String? message;
+    setState(() => message = _advance(seconds));
+    if (message != null && mounted) showToast(context, message!);
   }
 
   Future<void> _save() async {
     if (!_canSave || _saving) return;
     final state = HiveScope.of(context);
     _pause();
-    unawaited(_setKeepScreenOn(false));
-    if (_dndEnabled) unawaited(_setDnd(false));
     setState(() => _saving = true);
     try {
       final points = await state.logFocusSession(
@@ -254,13 +272,15 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
 
   @override
   Widget build(BuildContext context) {
+    final state = HiveScope.of(context);
     final accent = _onBreak ? Hive.mint : Hive.primary;
     final total = _onBreak ? _breakSeconds : _focusSeconds;
-    final progress = ((total - _secondsLeft) / total * 100).round();
+    final progress = total == 0 ? 0 : ((total - _secondsLeft) / total * 100).round();
     final minutes = _secondsLeft ~/ 60;
     final seconds = _secondsLeft % 60;
     final clock =
         '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    final allowed = state.allowedApps.length;
 
     return Scaffold(
       backgroundColor: Hive.bg,
@@ -275,19 +295,14 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
         ),
         actions: [
           IconButton(
+            tooltip: _musicOn ? 'Music on' : 'Music off',
+            icon: Icon(_musicOn ? Icons.music_note_rounded : Icons.music_off_rounded),
+            onPressed: _toggleMusic,
+          ),
+          IconButton(
             tooltip: 'Edit timings',
             icon: const Icon(Icons.edit_rounded),
             onPressed: _running ? null : _editTimings,
-          ),
-          IconButton(
-            tooltip: _dndEnabled ? 'DND on' : 'DND off',
-            icon: Icon(_dndEnabled ? Icons.do_not_disturb_on : Icons.do_not_disturb_off),
-            onPressed: _toggleDnd,
-          ),
-          IconButton(
-            tooltip: _keepScreenOn ? 'Screen stays on' : 'Screen may sleep',
-            icon: Icon(_keepScreenOn ? Icons.brightness_high_rounded : Icons.brightness_auto_rounded),
-            onPressed: () => setState(() => _keepScreenOn = !_keepScreenOn),
           ),
         ],
       ),
@@ -348,11 +363,11 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                 ],
               ),
             ),
-            const SizedBox(height: 26),
+            const SizedBox(height: 20),
             Center(
               child: ProgressRing(
                 percent: progress,
-                size: 248,
+                size: 230,
                 stroke: 12,
                 color: accent,
                 child: Column(
@@ -371,7 +386,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     Text(
                       clock,
                       style: const TextStyle(
-                        fontSize: 46,
+                        fontSize: 44,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -1.4,
                         fontFeatures: [FontFeature.tabularFigures()],
@@ -386,7 +401,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             HiveCard(
               color: Hive.mint.withValues(alpha: 0.07),
               borderColor: Hive.mint.withValues(alpha: 0.28),
@@ -404,6 +419,51 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                               'minute${_minSavedMinutes - _focusedMinutes == 1 ? '' : 's'} to save this session.',
                       style: const TextStyle(fontSize: 11.5, height: 1.45, color: Hive.muted),
                     ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            HiveCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Column(
+                children: [
+                  _SetupRow(
+                    icon: Icons.do_not_disturb_on_rounded,
+                    color: Hive.pink,
+                    title: 'Do Not Disturb',
+                    value: _dndOn
+                        ? 'On'
+                        : FocusNative.isAndroid
+                            ? 'Turns on with the timer'
+                            : 'Android only',
+                  ),
+                  const Divider(height: 1),
+                  const _SetupRow(
+                    icon: Icons.brightness_high_rounded,
+                    color: Hive.gold,
+                    title: 'Screen stays on',
+                    value: 'Always while focusing',
+                  ),
+                  const Divider(height: 1),
+                  _SetupRow(
+                    icon: Icons.music_note_rounded,
+                    color: Hive.primary,
+                    title: 'Background music',
+                    trailing: Switch(
+                      value: _musicOn,
+                      onChanged: (_) => _toggleMusic(),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  _SetupRow(
+                    icon: Icons.apps_rounded,
+                    color: Hive.mint,
+                    title: 'Allowed apps',
+                    value: allowed == 0
+                        ? 'None chosen'
+                        : '$allowed chosen · tap to change',
+                    onTap: _chooseApps,
                   ),
                 ],
               ),
@@ -433,14 +493,67 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
             ),
             const SizedBox(height: 16),
             const Text(
-              'The timer pauses when you leave the app, so only time spent '
-              'with Padhora open is counted.',
+              'The timer keeps counting when you leave the app. Screen time '
+              'in your allowed apps is not counted as distraction.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.5),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SetupRow extends StatelessWidget {
+  const _SetupRow({
+    required this.icon,
+    required this.color,
+    required this.title,
+    this.value,
+    this.trailing,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String? value;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 13),
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                if (value != null) ...[
+                  const SizedBox(height: 1),
+                  Text(value!, style: const TextStyle(color: Hive.muted, fontSize: 10.5)),
+                ],
+              ],
+            ),
+          ),
+          if (trailing != null)
+            trailing!
+          else if (onTap != null)
+            const Icon(Icons.chevron_right, size: 18, color: Hive.muted),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: row,
     );
   }
 }

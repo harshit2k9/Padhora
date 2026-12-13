@@ -48,6 +48,15 @@ class AppState extends ChangeNotifier {
   bool _syncingAttendance = false;
   bool _badgesRefreshed = false;
 
+  /// False when the server has no badges tables, so the app shows its own
+  /// built-in badge list instead of an error message.
+  bool badgesSynced = true;
+
+  /// Apps the student allows during focus. Time in them is not counted as
+  /// distraction on the screen-time screen.
+  Set<String> allowedApps = <String>{};
+  static const _allowedAppsKey = 'focus_allowed_apps';
+
   bool loading = true;
   bool busy = false;
 
@@ -100,6 +109,20 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('$_soloPrefix$uid', true);
   }
 
+  Future<void> loadAllowedApps() async {
+    final prefs = await SharedPreferences.getInstance();
+    allowedApps = (prefs.getStringList(_allowedAppsKey) ?? const []).toSet();
+    notifyListeners();
+  }
+
+  /// Saves the focus allow-list. It is stored on the device, not the server.
+  Future<void> setAllowedApps(Set<String> packages) async {
+    allowedApps = packages.toSet();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_allowedAppsKey, allowedApps.toList());
+  }
+
   Future<void> _clearSoloMode() async {
     soloMode = false;
     final uid = client.auth.currentUser?.id;
@@ -111,6 +134,7 @@ class AppState extends ChangeNotifier {
   Future<void> boot() async {
     await _loadSoloMode();
     await _loadGroupFilter();
+    await loadAllowedApps();
     _bindConnectivity();
     _authSub ??= client.auth.onAuthStateChange.listen((state) {
       if (state.event == sb.AuthChangeEvent.signedOut) {
@@ -1249,8 +1273,10 @@ class AppState extends ChangeNotifier {
           .map((r) => Achievement.fromMap(Map<String, dynamic>.from(r),
               unlocked: unlocked.contains(asString(r['code']))))
           .toList();
+      badgesSynced = true;
     } catch (_) {
-      achievements = [];
+      achievements = defaultAchievements;
+      badgesSynced = false;
     }
 
     if (!_badgesRefreshed) {

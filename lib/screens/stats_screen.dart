@@ -97,16 +97,26 @@ class StatsScreen extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 14),
                           child: _SubjectRow(subject: subject),
                         ),
+                      const Text(
+                        'Bar = focused time / planned timetable time.',
+                        style: TextStyle(color: Hive.muted, fontSize: 9.5, height: 1.4),
+                      ),
                     ],
                   ),
                 ),
               const SizedBox(height: 22),
-              const SectionLabel('Badges'),
+              SectionLabel(
+                'Badges',
+                trailing: Text(
+                  '${badges.where((b) => b.unlocked).length} of ${badges.length}',
+                  style: const TextStyle(color: Hive.muted, fontSize: 10.5),
+                ),
+              ),
               if (badges.isEmpty)
                 const HiveCard(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'Badges appear once the database has the badges tables. Re-run supabase/schema.sql.',
+                    'No badges yet.',
                     style: TextStyle(color: Hive.muted, fontSize: 12, height: 1.5),
                   ),
                 )
@@ -122,6 +132,14 @@ class StatsScreen extends StatelessWidget {
                     for (final badge in badges) _BadgeCard(badge: badge),
                   ],
                 ),
+              if (!state.badgesSynced) ...[
+                const SizedBox(height: 10),
+                const Text(
+                  'These badges unlock automatically. Your server has not synced '
+                  'them yet — run supabase/schema.sql once to save unlocks.',
+                  style: TextStyle(color: Hive.muted, fontSize: 10, height: 1.45),
+                ),
+              ],
             ],
           ),
         ),
@@ -362,20 +380,24 @@ class _SubjectRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = Hive.subjectColor(subject.subject);
-    final maxMinutes =
-        subject.plannedMinutes >= subject.focusedMinutes ? subject.plannedMinutes : subject.focusedMinutes;
-    final plannedRatio = maxMinutes == 0 ? 0.0 : subject.plannedMinutes / maxMinutes;
-    final focusedRatio = maxMinutes == 0 ? 0.0 : subject.focusedMinutes / maxMinutes;
+    final focused = subject.focusedMinutes;
+    final planned = subject.plannedMinutes;
+    final larger = planned > focused ? planned : focused;
+    final ratio = larger == 0 ? 0.0 : focused / larger;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -386,31 +408,35 @@ class _SubjectRow extends StatelessWidget {
                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
             ),
-            Text(
-              '${hoursLabel(subject.plannedMinutes)} / ${hoursLabel(subject.focusedMinutes)}',
-              style: const TextStyle(fontSize: 11, color: Hive.muted),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${hoursLabel(focused)} focused',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: focused == 0 ? Hive.muted : Hive.text,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  planned > 0 ? 'of ${hoursLabel(planned)} planned' : 'no planned slot',
+                  style: const TextStyle(fontSize: 9.5, color: Hive.muted),
+                ),
+              ],
             ),
           ],
         ),
         const SizedBox(height: 7),
         ClipRRect(
           borderRadius: BorderRadius.circular(99),
-          child: Column(
-            children: [
-              LinearProgressIndicator(
-                value: plannedRatio,
-                minHeight: 4,
-                backgroundColor: Hive.line,
-                valueColor: AlwaysStoppedAnimation(color.withValues(alpha: 0.35)),
-              ),
-              const SizedBox(height: 3),
-              LinearProgressIndicator(
-                value: focusedRatio,
-                minHeight: 4,
-                backgroundColor: Hive.line,
-                valueColor: AlwaysStoppedAnimation(color),
-              ),
-            ],
+          child: LinearProgressIndicator(
+            value: ratio,
+            minHeight: 6,
+            backgroundColor: Hive.line,
+            valueColor: AlwaysStoppedAnimation(color),
           ),
         ),
       ],
