@@ -16,6 +16,7 @@ import 'groups_screen.dart';
 import 'manage_members_screen.dart';
 import 'notifications_screen.dart';
 import 'resources_screen.dart';
+import 'screen_time_screen.dart';
 import 'search_screen.dart';
 import 'stats_screen.dart';
 
@@ -245,6 +246,15 @@ class MoreScreen extends StatelessWidget {
               title: 'Pomodoro focus timer',
               subtitle: '25-minute focus blocks with 5-minute breaks',
               onTap: () => _push(context, const FocusTimerScreen()),
+            ),
+            _MenuTile(
+              icon: Icons.hourglass_bottom_rounded,
+              color: Hive.blue,
+              title: 'Screen time',
+              subtitle: state.allowedApps.isEmpty
+                  ? 'Today\'s screen time; choose the apps focus allows'
+                  : 'Today\'s screen time minus ${state.allowedApps.length} focus-allowed app${state.allowedApps.length == 1 ? '' : 's'}',
+              onTap: () => _push(context, const ScreenTimeScreen()),
             ),
             _MenuTile(
               icon: Icons.search_rounded,

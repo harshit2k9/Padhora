@@ -158,6 +158,43 @@ class Achievement {
       );
 }
 
+/// Badge list built into the app. Used when the server badge tables are not
+/// reachable yet, so the stats screen always shows the real badges.
+const defaultAchievements = <Achievement>[
+  Achievement(
+    code: 'streak_7',
+    title: 'First 7-Day Streak',
+    description: 'Studied on seven days in a row.',
+    icon: 'fire',
+    sort: 1,
+    unlocked: false,
+  ),
+  Achievement(
+    code: 'attendance_100',
+    title: 'Perfect Attendance',
+    description: '100% attendance in a subject (min 10 classes).',
+    icon: 'check',
+    sort: 2,
+    unlocked: false,
+  ),
+  Achievement(
+    code: 'assignments_10',
+    title: 'Deadline Keeper',
+    description: 'Submitted ten assignments on time.',
+    icon: 'assignment',
+    sort: 3,
+    unlocked: false,
+  ),
+  Achievement(
+    code: 'top3_week',
+    title: 'Top 3 This Week',
+    description: 'Finished a week in the top three of the leaderboard.',
+    icon: 'trophy',
+    sort: 4,
+    unlocked: false,
+  ),
+];
+
 class ExamTopic {
   final String id;
   final String examId;
