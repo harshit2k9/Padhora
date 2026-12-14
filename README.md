@@ -37,8 +37,10 @@
 * **Today & Next Up:** See what is coming up next, check your week strip and day timeline, and confirm attendance (Present/Absent) with one tap when a class finishes.
 
 
-* **Pomodoro focus timer:** Start a 25-minute focus session (with 5-minute breaks) from **More → Tools → Pomodoro focus timer** or directly from a timetable slot. The timer pauses when you leave the app so only active foreground time counts toward focus points.
+* **Focus mode:** Start a session from **More → Tools → Pomodoro focus timer** or directly from a timetable slot. Pick a 25/5 preset, a 50/10 preset or your own minutes. Focus mode turns Do Not Disturb on, keeps the screen on, plays optional ambient music, and shows a notification while the timer runs in the background. You can also pick the apps that are allowed; Padhora closes the other apps until the session stops. Save the session to earn points for your focused minutes.
 
+
+* **Screen time:** **More → Tools → Screen time** shows today's phone time, split into time in your focus-allowed apps and time in other apps. It also shows the last seven days and a daily limit for "other apps", with a warning when you go over it. It needs Android usage access; the screen shows a checklist for that permission.
 
 * **Exam revision planner:** Open an exam, paste your syllabus topics (one per line), and automatically generate 45-minute study blocks — complete with alarms — in your open windows before exam day.
 
@@ -61,7 +63,7 @@
 
 
 
-* **Stats & badges:** Track your current and longest streaks, 12-week activity calendar, weekly point comparison, planned vs. completed hours per subject, and badges (such as a 7-day streak, 100% attendance across at least 10 classes, 10 on-time assignments, or a top-3 weekly finish) in the **Stats** tab.
+* **Stats & badges:** Track your current and longest streaks, 12-week activity calendar, weekly point comparison, planned vs. completed hours per subject, today's screen time, and badges (such as a 7-day streak, 100% attendance across at least 10 classes, 10 on-time assignments, or a top-3 weekly finish) in the **Stats** tab.
 
 
 * **Leaderboard:** Check the **Rank** tab to view section or all-section rankings for this week or all time, complete with podium standings and your live rank.
@@ -101,6 +103,8 @@
 ---
 
 ## Quick Troubleshooting for Users
+
+* **Focus mode does not mute alerts or close other apps:** Open the focus screen and check the **Permissions** card. Do Not Disturb access, the app-closing service and usage access each have an **Allow** button. Turn on **Padhora focus blocking** in the Android accessibility list for app closing.
 
 * **Alarms or notifications aren't arriving:** Make sure Notifications and Exact Alarms / Reminders are allowed in your phone's settings for Padhora, and use **More → Alarms & permissions** to test. On some phones (such as Xiaomi, Oppo, or Vivo), also allow **Autostart** and set battery usage to **Unrestricted** so background alarms are not blocked.
 

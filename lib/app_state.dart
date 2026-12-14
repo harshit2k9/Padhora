@@ -57,6 +57,11 @@ class AppState extends ChangeNotifier {
   Set<String> allowedApps = <String>{};
   static const _allowedAppsKey = 'focus_allowed_apps';
 
+  /// Daily limit in minutes for time outside the focus allow-list.
+  /// Zero means no limit.
+  int screenTimeGoalMinutes = 120;
+  static const _screenTimeGoalKey = 'screen_time_goal';
+
   bool loading = true;
   bool busy = false;
 
@@ -123,6 +128,20 @@ class AppState extends ChangeNotifier {
     await prefs.setStringList(_allowedAppsKey, allowedApps.toList());
   }
 
+  Future<void> loadScreenTimeGoal() async {
+    final prefs = await SharedPreferences.getInstance();
+    screenTimeGoalMinutes = prefs.getInt(_screenTimeGoalKey) ?? 120;
+    notifyListeners();
+  }
+
+  /// Saves the daily distraction limit. Zero turns the limit off.
+  Future<void> setScreenTimeGoal(int minutes) async {
+    screenTimeGoalMinutes = minutes < 0 ? 0 : minutes;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_screenTimeGoalKey, screenTimeGoalMinutes);
+  }
+
   Future<void> _clearSoloMode() async {
     soloMode = false;
     final uid = client.auth.currentUser?.id;
@@ -135,6 +154,7 @@ class AppState extends ChangeNotifier {
     await _loadSoloMode();
     await _loadGroupFilter();
     await loadAllowedApps();
+    await loadScreenTimeGoal();
     _bindConnectivity();
     _authSub ??= client.auth.onAuthStateChange.listen((state) {
       if (state.event == sb.AuthChangeEvent.signedOut) {
