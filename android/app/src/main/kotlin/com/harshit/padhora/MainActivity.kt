@@ -155,8 +155,9 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Foreground minutes per app since local midnight. */
+    @Suppress("DEPRECATION")
     private fun appUsageToday(): List<Map<String, Any>> {
-        val usm = getSystemService(Context.USAGE_SERVICE) as UsageStatsManager
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val start = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
