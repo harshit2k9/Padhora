@@ -39,6 +39,8 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     with WidgetsBindingObserver {
   static const _minSavedMinutes = 5;
   static const _musicPref = 'focus_music_on';
+  static const _musicTrackPref = 'focus_music_track';
+  static const _musicVolumePref = 'focus_music_volume';
   static const _focusPref = 'focus_minutes';
   static const _breakPref = 'focus_break_minutes';
   static const _sessionsDatePref = 'focus_sessions_date';
@@ -60,8 +62,16 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
   bool _saving = false;
   bool _dndOn = false;
   bool _blockingOn = false;
-  bool _musicOn = false;
+  bool _musicOn = true;
+  String _musicTrack = 'calm';
+  double _musicVolume = 0.85;
   DateTime _lastTick = DateTime.now();
+
+  String get _trackLabel => switch (_musicTrack) {
+        'lofi' => 'Lofi beats',
+        'rain' => 'Soft rain',
+        _ => 'Calm piano',
+      };
 
   int get _focusedMinutes => _focusedSeconds ~/ 60;
   bool get _canSave => _focusedMinutes >= _minSavedMinutes;
@@ -89,7 +99,9 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     setState(() {
       if (savedFocus != null && savedFocus > 0) _focusMinutes = savedFocus;
       if (savedBreak != null && savedBreak > 0) _breakMinutes = savedBreak;
-      _musicOn = prefs.getBool(_musicPref) ?? false;
+      _musicOn = prefs.getBool(_musicPref) ?? true;
+      _musicTrack = prefs.getString(_musicTrackPref) ?? 'calm';
+      _musicVolume = prefs.getDouble(_musicVolumePref) ?? 0.85;
       _sessionsToday = savedDate == _todayKey ? savedCount : 0;
       if (!_running) _secondsLeft = _focusSeconds;
     });
@@ -176,7 +188,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     // Mandatory: the screen stays on for the whole focus session.
     unawaited(FocusNative.setKeepScreenOn(true));
     unawaited(_turnOnDnd());
-    if (_musicOn) unawaited(FocusNative.startMusic());
+    if (_musicOn) unawaited(_startMusic());
     unawaited(_syncBlocking(allowed: allowed));
     unawaited(FocusNative.startFocusService(
       DateTime.now().add(Duration(seconds: _secondsLeft)),
@@ -267,12 +279,42 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
   Future<void> _toggleMusic() async {
     setState(() => _musicOn = !_musicOn);
     if (_musicOn && _running) {
-      await FocusNative.startMusic();
+      await _startMusic();
     } else if (!_musicOn) {
       await FocusNative.stopMusic();
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_musicPref, _musicOn);
+  }
+
+  /// Starts the selected loop and warns when the phone refuses to play it.
+  Future<void> _startMusic() async {
+    final ok = await FocusNative.startMusic(
+      track: _musicTrack,
+      volume: _musicVolume,
+    );
+    if (!ok && mounted) {
+      showToast(
+        context,
+        'Could not play the focus music. Raise the phone media volume.',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _selectTrack(String track) async {
+    if (_musicTrack == track) return;
+    setState(() => _musicTrack = track);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_musicTrackPref, track);
+    if (_musicOn && _running) await _startMusic();
+  }
+
+  Future<void> _changeVolume(double volume) async {
+    setState(() => _musicVolume = volume);
+    await FocusNative.setMusicVolume(volume);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_musicVolumePref, volume);
   }
 
   Future<void> _chooseApps() async {
@@ -590,11 +632,63 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     icon: Icons.music_note_rounded,
                     color: Hive.primary,
                     title: 'Background music',
+                    value: _musicOn ? _trackLabel : 'Off',
                     trailing: Switch(
                       value: _musicOn,
                       onChanged: (_) => _toggleMusic(),
                     ),
                   ),
+                  if (_musicOn) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              _PresetChip(
+                                label: 'Calm piano',
+                                selected: _musicTrack == 'calm',
+                                onTap: () => _selectTrack('calm'),
+                              ),
+                              const SizedBox(width: 8),
+                              _PresetChip(
+                                label: 'Lofi',
+                                selected: _musicTrack == 'lofi',
+                                onTap: () => _selectTrack('lofi'),
+                              ),
+                              const SizedBox(width: 8),
+                              _PresetChip(
+                                label: 'Rain',
+                                selected: _musicTrack == 'rain',
+                                onTap: () => _selectTrack('rain'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.volume_down_rounded,
+                                size: 16,
+                                color: Hive.muted,
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: _musicVolume,
+                                  onChanged: _changeVolume,
+                                ),
+                              ),
+                              const Icon(
+                                Icons.volume_up_rounded,
+                                size: 16,
+                                color: Hive.muted,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const Divider(height: 1),
                   _SetupRow(
                     icon: Icons.apps_rounded,
