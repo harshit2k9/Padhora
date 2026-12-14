@@ -37,7 +37,7 @@
 * **Today & Next Up:** See what is coming up next, check your week strip and day timeline, and confirm attendance (Present/Absent) with one tap when a class finishes.
 
 
-* **Focus mode:** Start a session from **More → Tools → Pomodoro focus timer** or directly from a timetable slot. Pick a 25/5 preset, a 50/10 preset or your own minutes. Focus mode turns Do Not Disturb on, keeps the screen on, plays optional ambient music, and shows a notification while the timer runs in the background. You can also pick the apps that are allowed; Padhora closes the other apps until the session stops. Save the session to earn points for your focused minutes.
+* **Focus mode:** Start a session from **More → Tools → Pomodoro focus timer** or directly from a timetable slot. Pick a 25/5 preset, a 50/10 preset or your own minutes. Focus mode turns Do Not Disturb on, keeps the screen on, plays a looping focus track (calm piano, lofi beats or soft rain, with its own volume slider), and shows a notification while the timer runs in the background. You can also pick the apps that are allowed; Padhora closes the other apps until the session stops. Save the session to earn points for your focused minutes.
 
 
 * **Screen time:** **More → Tools → Screen time** shows today's phone time, split into time in your focus-allowed apps and time in other apps. It also shows the last seven days and a daily limit for "other apps", with a warning when you go over it. It needs Android usage access; the screen shows a checklist for that permission.
@@ -102,9 +102,20 @@
 
 ---
 
-## Quick Troubleshooting for Users
+## Music Credits
+
+The three focus tracks are free to use under the CC0 1.0 licence (public domain), from Freesound:
+
+* Calm piano — "Dunes" by Andrewkn.
+* Lofi beats — "Vanilla Lofi Beat" by Seth_Makes_Sounds.
+* Soft rain — "light rain ambience" by seth-m.
+
+
+
 
 * **Focus mode does not mute alerts or close other apps:** Open the focus screen and check the **Permissions** card. Do Not Disturb access, the app-closing service and usage access each have an **Allow** button. Turn on **Padhora focus blocking** in the Android accessibility list for app closing.
+
+* **Can't hear the focus music:** Turn the switch on in the focus screen's setup card, pick a track and raise the slider. If the slider is high and you still hear nothing, raise the phone's media volume and check that no headphones are connected.
 
 * **Alarms or notifications aren't arriving:** Make sure Notifications and Exact Alarms / Reminders are allowed in your phone's settings for Padhora, and use **More → Alarms & permissions** to test. On some phones (such as Xiaomi, Oppo, or Vivo), also allow **Autostart** and set battery usage to **Unrestricted** so background alarms are not blocked.
 

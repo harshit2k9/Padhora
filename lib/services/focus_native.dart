@@ -75,10 +75,24 @@ class FocusNative {
     }
   }
 
-  static Future<void> startMusic() async {
+  /// Plays a looping focus track. [track] is calm, lofi or rain.
+  static Future<bool> startMusic({String track = 'calm', double volume = 0.85}) async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'startMusic',
+            {'track': track, 'volume': volume},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setMusicVolume(double volume) async {
     if (!isAndroid) return;
     try {
-      await _channel.invokeMethod('startMusic');
+      await _channel.invokeMethod('setMusicVolume', {'volume': volume});
     } catch (_) {}
   }
 

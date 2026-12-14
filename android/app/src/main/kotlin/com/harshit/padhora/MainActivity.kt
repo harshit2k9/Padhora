@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Process
@@ -20,6 +21,8 @@ import java.util.Calendar
 class MainActivity : FlutterActivity() {
     private val channelName = "padhora/focus"
     private var music: MediaPlayer? = null
+    private var musicTrack: String? = null
+    private var musicVolume = 0.85f
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +72,13 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "startMusic" -> {
-                        result.success(startMusic())
+                        val track = call.argument<String>("track")
+                        val volume = call.argument<Double>("volume")?.toFloat() ?: 0.85f
+                        result.success(startMusic(track, volume))
+                    }
+                    "setMusicVolume" -> {
+                        setMusicVolume(call.argument<Double>("volume")?.toFloat() ?: 0.85f)
+                        result.success(null)
                     }
                     "stopMusic" -> {
                         try {
@@ -142,17 +151,56 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun startMusic(): Boolean {
+    /**
+     * Loops one of the CC0 focus tracks. The track keys are the same names
+     * used by the Flutter side: calm, lofi and rain.
+     */
+    private fun startMusic(track: String?, volume: Float): Boolean {
         return try {
-            if (music == null) {
-                music = MediaPlayer.create(this, R.raw.focus_ambient)
-                music?.isLooping = true
-                music?.setVolume(0.45f, 0.45f)
+            val wanted = when (track) {
+                "lofi", "rain" -> track
+                else -> "calm"
             }
+            if (music == null || musicTrack != wanted) {
+                music?.release()
+                music = null
+                val player = MediaPlayer()
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                val res = when (wanted) {
+                    "lofi" -> R.raw.focus_lofi
+                    "rain" -> R.raw.focus_rain
+                    else -> R.raw.focus_calm
+                }
+                resources.openRawResourceFd(res).use { fd ->
+                    player.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                }
+                player.isLooping = true
+                player.prepare()
+                music = player
+                musicTrack = wanted
+            }
+            musicVolume = volume.coerceIn(0f, 1f)
+            music?.setVolume(musicVolume, musicVolume)
             music?.start()
             music != null
         } catch (_: Exception) {
+            music?.release()
+            music = null
+            musicTrack = null
             false
+        }
+    }
+
+    private fun setMusicVolume(volume: Float) {
+        musicVolume = volume.coerceIn(0f, 1f)
+        try {
+            music?.setVolume(musicVolume, musicVolume)
+        } catch (_: Exception) {
         }
     }
 
