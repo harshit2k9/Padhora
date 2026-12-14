@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="focus_block_summary">Close apps that are not allowed during focus</string>
+    <string name="focus_block_description">Padhora closes apps that are not on your focus allow-list while a session runs. It only sees which app opens; it never reads the screen.</string>
+</resources>

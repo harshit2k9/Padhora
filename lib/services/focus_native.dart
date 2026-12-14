@@ -10,6 +10,16 @@ class DeviceApp {
   final String label;
 }
 
+/// One day of app usage, used by the weekly screen-time trend.
+class DayUsage {
+  const DayUsage({required this.day, required this.apps});
+
+  final DateTime day;
+  final List<AppUsage> apps;
+
+  int get totalMinutes => apps.fold<int>(0, (sum, a) => sum + a.minutes);
+}
+
 /// How long one app was in the foreground today.
 class AppUsage {
   const AppUsage({
@@ -131,6 +141,92 @@ class FocusNative {
           .toList();
     } catch (_) {
       return const [];
+    }
+  }
+
+  /// Foreground minutes per app for each of the last [days] days, oldest first.
+  static Future<List<DayUsage>> usageDaily({int days = 7}) async {
+    if (!isAndroid) return const [];
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>(
+        'usageDaily',
+        {'days': days},
+      );
+      if (raw == null) return const [];
+      return raw.whereType<Map>().map((m) {
+        final apps = (m['apps'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((a) => AppUsage(
+                  package: '${a['package'] ?? ''}',
+                  label: '${a['label'] ?? a['package'] ?? ''}',
+                  minutes: _intOf(a['minutes']),
+                ))
+            .where((a) => a.package.isNotEmpty && a.minutes > 0)
+            .toList();
+        return DayUsage(
+          day: DateTime.fromMillisecondsSinceEpoch(_intOf(m['day'])),
+          apps: apps,
+        );
+      }).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// True when the student allowed Padhora to close other apps in focus.
+  static Future<bool> blockingGranted() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('blockingGranted') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens the Android accessibility page where app blocking is turned on.
+  static Future<void> requestBlockingAccess() async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod('requestBlockingAccess');
+    } catch (_) {}
+  }
+
+  /// Starts or stops closing apps that are not in [allowed].
+  static Future<void> setBlocking(bool on, Set<String> allowed) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod('setBlocking', {
+        'on': on,
+        'packages': allowed.toList(),
+      });
+    } catch (_) {}
+  }
+
+  /// Starts the foreground service that keeps the session alive.
+  static Future<void> startFocusService(DateTime endAt, String label) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod('startFocusService', {
+        'endAt': endAt.millisecondsSinceEpoch,
+        'label': label,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> stopFocusService() async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod('stopFocusService');
+    } catch (_) {}
+  }
+
+  /// True once when the student taps Stop in the focus notification.
+  static Future<bool> takeStopRequest() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('takeStopRequest') ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
