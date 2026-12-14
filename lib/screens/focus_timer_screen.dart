@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,11 +8,22 @@ import '../services/focus_native.dart';
 import '../theme.dart';
 import '../widgets/app_picker.dart';
 import '../widgets/common.dart';
+import '../widgets/focus_checklist.dart';
 
-/// Focus blocks with automatic Do Not Disturb, an always-on screen and
-/// optional background music. The timer counts wall-clock time, so it keeps
-/// running when the student leaves the app. Only time inside the app is not
-/// required: minutes are real focus minutes either way.
+/// One Pomodoro preset: focus minutes and break minutes.
+class _Preset {
+  const _Preset(this.focus, this.breakMinutes);
+
+  final int focus;
+  final int breakMinutes;
+
+  String get label => '$focus / $breakMinutes';
+}
+
+/// Focus blocks with automatic Do Not Disturb, an always-on screen,
+/// background music and an optional app allow-list that really closes the
+/// other apps. The timer counts wall-clock time, so it keeps running when the
+/// student leaves the app, held up by a small foreground service.
 class FocusTimerScreen extends StatefulWidget {
   const FocusTimerScreen({super.key, this.entry});
 
@@ -29,6 +39,13 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     with WidgetsBindingObserver {
   static const _minSavedMinutes = 5;
   static const _musicPref = 'focus_music_on';
+  static const _musicTrackPref = 'focus_music_track';
+  static const _musicVolumePref = 'focus_music_volume';
+  static const _focusPref = 'focus_minutes';
+  static const _breakPref = 'focus_break_minutes';
+  static const _sessionsDatePref = 'focus_sessions_date';
+  static const _sessionsCountPref = 'focus_sessions_count';
+  static const _presets = [_Preset(25, 5), _Preset(50, 10)];
 
   int _focusMinutes = 25;
   int _breakMinutes = 5;
@@ -36,39 +53,84 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
   int get _breakSeconds => _breakMinutes * 60;
 
   Timer? _ticker;
+  Timer? _stopWatch;
   int _secondsLeft = 25 * 60;
   int _focusedSeconds = 0;
+  int _sessionsToday = 0;
   bool _running = false;
   bool _onBreak = false;
   bool _saving = false;
   bool _dndOn = false;
-  bool _musicOn = false;
+  bool _blockingOn = false;
+  bool _musicOn = true;
+  String _musicTrack = 'calm';
+  double _musicVolume = 0.85;
   DateTime _lastTick = DateTime.now();
+
+  String get _trackLabel => switch (_musicTrack) {
+        'lofi' => 'Lofi beats',
+        'rain' => 'Soft rain',
+        _ => 'Calm piano',
+      };
 
   int get _focusedMinutes => _focusedSeconds ~/ 60;
   bool get _canSave => _focusedMinutes >= _minSavedMinutes;
+  String get _todayKey {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _secondsLeft = _focusSeconds;
-    _loadMusicPref();
+    _loadPrefs();
   }
 
-  Future<void> _loadMusicPref() async {
+  Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    setState(() => _musicOn = prefs.getBool(_musicPref) ?? false);
+    final savedFocus = prefs.getInt(_focusPref);
+    final savedBreak = prefs.getInt(_breakPref);
+    final savedDate = prefs.getString(_sessionsDatePref);
+    final savedCount = prefs.getInt(_sessionsCountPref) ?? 0;
+    setState(() {
+      if (savedFocus != null && savedFocus > 0) _focusMinutes = savedFocus;
+      if (savedBreak != null && savedBreak > 0) _breakMinutes = savedBreak;
+      _musicOn = prefs.getBool(_musicPref) ?? true;
+      _musicTrack = prefs.getString(_musicTrackPref) ?? 'calm';
+      _musicVolume = prefs.getDouble(_musicVolumePref) ?? 0.85;
+      _sessionsToday = savedDate == _todayKey ? savedCount : 0;
+      if (!_running) _secondsLeft = _focusSeconds;
+    });
+  }
+
+  Future<void> _saveTimings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_focusPref, _focusMinutes);
+    await prefs.setInt(_breakPref, _breakMinutes);
+  }
+
+  Future<void> _countSession() async {
+    final today = _todayKey;
+    setState(() => _sessionsToday += 1);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_sessionsDatePref, today);
+    await prefs.setInt(_sessionsCountPref, _sessionsToday);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _stopWatch?.cancel();
     unawaited(FocusNative.setKeepScreenOn(false));
     unawaited(FocusNative.setDnd(false));
     unawaited(FocusNative.stopMusic());
+    unawaited(FocusNative.setBlocking(false, const {}));
+    unawaited(FocusNative.stopFocusService());
     super.dispose();
   }
 
@@ -77,8 +139,12 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     if (state != AppLifecycleState.resumed) return;
     // The timer runs in the background. Catch up when the app is back.
     if (_running) _tick();
+    if (!_running) return;
     // Returned from the Do Not Disturb settings page: switch it on now.
-    if (_running && !_dndOn && FocusNative.isAndroid) unawaited(_turnOnDnd());
+    if (!_dndOn) unawaited(_turnOnDnd());
+    // Returned from the app-blocking settings page: start blocking now.
+    if (!_blockingOn) unawaited(_syncBlocking());
+    unawaited(_checkStopRequest());
   }
 
   /// Spends [seconds] of wall-clock time on the current phase, rolling into
@@ -99,6 +165,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
       if (!_onBreak) _focusedSeconds += take;
       left -= take;
     }
+    if (focusBlockDone) unawaited(_countSession());
     if (!phaseChanged) return null;
     return focusBlockDone
         ? 'Block done · take a $_breakMinutes min break'
@@ -106,8 +173,14 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
   }
 
   void _start() {
+    final allowed = HiveScope.of(context).allowedApps;
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _stopWatch?.cancel();
+    _stopWatch = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_checkStopRequest()),
+    );
     setState(() {
       _running = true;
       _lastTick = DateTime.now();
@@ -115,7 +188,14 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     // Mandatory: the screen stays on for the whole focus session.
     unawaited(FocusNative.setKeepScreenOn(true));
     unawaited(_turnOnDnd());
-    if (_musicOn) unawaited(FocusNative.startMusic());
+    if (_musicOn) unawaited(_startMusic());
+    unawaited(_syncBlocking(allowed: allowed));
+    unawaited(FocusNative.startFocusService(
+      DateTime.now().add(Duration(seconds: _secondsLeft)),
+      widget.entry == null
+          ? 'Focus · free session'
+          : 'Focus · ${widget.entry!.subject}',
+    ));
   }
 
   void _pause() {
@@ -125,11 +205,16 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     }
     _ticker?.cancel();
     _ticker = null;
+    _stopWatch?.cancel();
+    _stopWatch = null;
     final wasDndOn = _dndOn;
     _dndOn = false;
+    _blockingOn = false;
     if (mounted) setState(() => _running = false);
     unawaited(FocusNative.setKeepScreenOn(false));
     unawaited(FocusNative.stopMusic());
+    unawaited(FocusNative.setBlocking(false, const {}));
+    unawaited(FocusNative.stopFocusService());
     if (wasDndOn) unawaited(FocusNative.setDnd(false));
   }
 
@@ -142,6 +227,33 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
       _secondsLeft = _focusSeconds;
       _onBreak = false;
     });
+  }
+
+  /// Starts closing apps that are not allowed. When the permission is still
+  /// missing, the allow-list is saved anyway and Android opens the settings
+  /// page so the student can turn it on.
+  Future<void> _syncBlocking({Set<String>? allowed}) async {
+    if (!FocusNative.isAndroid || !_running) return;
+    final packages = allowed ?? HiveScope.of(context).allowedApps;
+    final granted = await FocusNative.blockingGranted();
+    await FocusNative.setBlocking(true, packages);
+    if (mounted) setState(() => _blockingOn = granted);
+    if (!granted) {
+      await FocusNative.requestBlockingAccess();
+      if (!mounted) return;
+      showToast(
+        context,
+        'Turn on Padhora focus blocking to close other apps.',
+      );
+    }
+  }
+
+  Future<void> _checkStopRequest() async {
+    if (!_running) return;
+    if (!await FocusNative.takeStopRequest()) return;
+    if (!mounted || !_running) return;
+    _pause();
+    showToast(context, 'Focus session stopped from the notification.');
   }
 
   /// Focus mode always mutes alerts. The student grants the Android access
@@ -167,12 +279,42 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
   Future<void> _toggleMusic() async {
     setState(() => _musicOn = !_musicOn);
     if (_musicOn && _running) {
-      await FocusNative.startMusic();
+      await _startMusic();
     } else if (!_musicOn) {
       await FocusNative.stopMusic();
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_musicPref, _musicOn);
+  }
+
+  /// Starts the selected loop and warns when the phone refuses to play it.
+  Future<void> _startMusic() async {
+    final ok = await FocusNative.startMusic(
+      track: _musicTrack,
+      volume: _musicVolume,
+    );
+    if (!ok && mounted) {
+      showToast(
+        context,
+        'Could not play the focus music. Raise the phone media volume.',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _selectTrack(String track) async {
+    if (_musicTrack == track) return;
+    setState(() => _musicTrack = track);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_musicTrackPref, track);
+    if (_musicOn && _running) await _startMusic();
+  }
+
+  Future<void> _changeVolume(double volume) async {
+    setState(() => _musicVolume = volume);
+    await FocusNative.setMusicVolume(volume);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_musicVolumePref, volume);
   }
 
   Future<void> _chooseApps() async {
@@ -181,12 +323,25 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     if (picked == null) return;
     await state.setAllowedApps(picked);
     if (!mounted) return;
+    if (_running) await _syncBlocking(allowed: picked);
     showToast(
       context,
       picked.isEmpty
-          ? 'No allowed apps. All screen time counts as distraction.'
+          ? 'No allowed apps. All other apps close during focus.'
           : '${picked.length} app${picked.length == 1 ? '' : 's'} allowed during focus.',
     );
+  }
+
+  void _applyPreset(_Preset preset) {
+    if (_running) return;
+    setState(() {
+      _focusMinutes = preset.focus;
+      _breakMinutes = preset.breakMinutes;
+      _secondsLeft = _focusSeconds;
+      _onBreak = false;
+      _focusedSeconds = 0;
+    });
+    unawaited(_saveTimings());
   }
 
   Future<void> _editTimings() async {
@@ -233,6 +388,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
         _secondsLeft = _onBreak ? _breakSeconds : _focusSeconds;
       }
     });
+    unawaited(_saveTimings());
   }
 
   void _tick() {
@@ -281,6 +437,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     final clock =
         '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
     final allowed = state.allowedApps.length;
+    final showPresets = !_running && _focusedSeconds == 0;
 
     return Scaffold(
       backgroundColor: Hive.bg,
@@ -363,6 +520,28 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                 ],
               ),
             ),
+            if (showPresets) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  for (final preset in _presets) ...[
+                    _PresetChip(
+                      label: preset.label,
+                      selected: _focusMinutes == preset.focus &&
+                          _breakMinutes == preset.breakMinutes,
+                      onTap: () => _applyPreset(preset),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  _PresetChip(
+                    label: 'Custom',
+                    selected: !_presets.any((p) =>
+                        p.focus == _focusMinutes && p.breakMinutes == _breakMinutes),
+                    onTap: _editTimings,
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 20),
             Center(
               child: ProgressRing(
@@ -397,6 +576,13 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                       '${_focusedMinutes} min focused',
                       style: const TextStyle(color: Hive.muted, fontSize: 12),
                     ),
+                    if (_sessionsToday > 0) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '$_sessionsToday block${_sessionsToday == 1 ? '' : 's'} today',
+                        style: const TextStyle(color: Hive.muted, fontSize: 10.5),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -432,11 +618,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     icon: Icons.do_not_disturb_on_rounded,
                     color: Hive.pink,
                     title: 'Do Not Disturb',
-                    value: _dndOn
-                        ? 'On'
-                        : FocusNative.isAndroid
-                            ? 'Turns on with the timer'
-                            : 'Android only',
+                    value: _dndOn ? 'On' : 'Turns on with the timer',
                   ),
                   const Divider(height: 1),
                   const _SetupRow(
@@ -450,24 +632,85 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     icon: Icons.music_note_rounded,
                     color: Hive.primary,
                     title: 'Background music',
+                    value: _musicOn ? _trackLabel : 'Off',
                     trailing: Switch(
                       value: _musicOn,
                       onChanged: (_) => _toggleMusic(),
                     ),
                   ),
+                  if (_musicOn) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              _PresetChip(
+                                label: 'Calm piano',
+                                selected: _musicTrack == 'calm',
+                                onTap: () => _selectTrack('calm'),
+                              ),
+                              const SizedBox(width: 8),
+                              _PresetChip(
+                                label: 'Lofi',
+                                selected: _musicTrack == 'lofi',
+                                onTap: () => _selectTrack('lofi'),
+                              ),
+                              const SizedBox(width: 8),
+                              _PresetChip(
+                                label: 'Rain',
+                                selected: _musicTrack == 'rain',
+                                onTap: () => _selectTrack('rain'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.volume_down_rounded,
+                                size: 16,
+                                color: Hive.muted,
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: _musicVolume,
+                                  onChanged: _changeVolume,
+                                ),
+                              ),
+                              const Icon(
+                                Icons.volume_up_rounded,
+                                size: 16,
+                                color: Hive.muted,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const Divider(height: 1),
                   _SetupRow(
                     icon: Icons.apps_rounded,
                     color: Hive.mint,
                     title: 'Allowed apps',
                     value: allowed == 0
-                        ? 'None chosen'
-                        : '$allowed chosen · tap to change',
+                        ? 'None chosen · other apps close'
+                        : '$allowed chosen · other apps close',
                     onTap: _chooseApps,
+                  ),
+                  const Divider(height: 1),
+                  _SetupRow(
+                    icon: Icons.block_rounded,
+                    color: Hive.orange,
+                    title: 'Other apps',
+                    value: _blockingOn ? 'Closes while focusing' : 'Needs the permission below',
                   ),
                 ],
               ),
             ),
+            const SizedBox(height: 20),
+            const FocusPermissionsCard(),
             const SizedBox(height: 22),
             Row(
               children: [
@@ -493,12 +736,52 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
             ),
             const SizedBox(height: 16),
             const Text(
-              'The timer keeps counting when you leave the app. Screen time '
-              'in your allowed apps is not counted as distraction.',
+              'The timer keeps counting when you leave the app. Apps that are '
+              'not allowed are closed while the session runs.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.5),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PresetChip extends StatelessWidget {
+  const _PresetChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? Hive.primary.withValues(alpha: 0.16) : Hive.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? Hive.primary.withValues(alpha: 0.55) : Hive.line,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: selected ? Hive.primary : Hive.muted,
+            ),
+          ),
         ),
       ),
     );

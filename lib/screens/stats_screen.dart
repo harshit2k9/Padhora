@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../models_extra.dart';
+import '../services/focus_native.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'screen_time_screen.dart';
 
 class StatsScreen extends StatelessWidget {
   const StatsScreen({super.key});
@@ -104,6 +106,9 @@ class StatsScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              const SizedBox(height: 22),
+              const SectionLabel('Screen time'),
+              const _ScreenTimeCard(),
               const SizedBox(height: 22),
               SectionLabel(
                 'Badges',
@@ -440,6 +445,170 @@ class _SubjectRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ScreenTimeCard extends StatefulWidget {
+  const _ScreenTimeCard();
+
+  @override
+  State<_ScreenTimeCard> createState() => _ScreenTimeCardState();
+}
+
+class _ScreenTimeCardState extends State<_ScreenTimeCard>
+    with WidgetsBindingObserver {
+  bool _loading = true;
+  bool _granted = false;
+  List<AppUsage> _usage = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  Future<void> _load() async {
+    if (!FocusNative.isAndroid) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    final granted = await FocusNative.usageAccessGranted();
+    final usage = granted ? await FocusNative.usageToday() : <AppUsage>[];
+    if (!mounted) return;
+    setState(() {
+      _granted = granted;
+      _usage = usage;
+      _loading = false;
+    });
+  }
+
+  void _open() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ScreenTimeScreen()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!FocusNative.isAndroid) return const SizedBox.shrink();
+    if (_loading) {
+      return const HiveCard(
+        padding: EdgeInsets.all(16),
+        child: SizedBox(
+          height: 42,
+          child: Center(child: Loader()),
+        ),
+      );
+    }
+    if (!_granted) {
+      return HiveCard(
+        onTap: _open,
+        padding: const EdgeInsets.all(16),
+        child: const Row(
+          children: [
+            Icon(Icons.hourglass_bottom_rounded, size: 18, color: Hive.blue),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Allow usage access to see today\'s screen time here.',
+                style: TextStyle(fontSize: 12, height: 1.4),
+              ),
+            ),
+            Icon(Icons.chevron_right, size: 18, color: Hive.muted),
+          ],
+        ),
+      );
+    }
+
+    final state = HiveScope.of(context);
+    final allowed = state.allowedApps;
+    final total = _usage.fold<int>(0, (sum, a) => sum + a.minutes);
+    final study = _usage
+        .where((a) => allowed.contains(a.package))
+        .fold<int>(0, (sum, a) => sum + a.minutes);
+    final other = total - study;
+    final goal = state.screenTimeGoalMinutes;
+    final over = goal > 0 && other > goal;
+
+    return HiveCard(
+      onTap: _open,
+      padding: const EdgeInsets.all(16),
+      color: over ? Hive.danger.withValues(alpha: 0.07) : null,
+      borderColor: over ? Hive.danger.withValues(alpha: 0.3) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('Today', style: TextStyle(color: Hive.muted, fontSize: 11)),
+              const Spacer(),
+              Text(
+                hoursLabel(total),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+              const Icon(Icons.chevron_right, size: 18, color: Hive.muted),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: total == 0
+                      ? 1
+                      : (study / total * 1000).round().clamp(1, 999).toInt(),
+                  child: Container(
+                    height: 7,
+                    color: total == 0 ? Hive.line : Hive.mint,
+                  ),
+                ),
+                if (total > 0)
+                  Expanded(
+                    flex: (1000 -
+                            (study / total * 1000).round().clamp(1, 999).toInt())
+                        .clamp(1, 999),
+                    child: Container(
+                      height: 7,
+                      color: Hive.danger.withValues(alpha: 0.75),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${hoursLabel(study)} in allowed apps · ${hoursLabel(other)} other apps',
+            style: const TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.4),
+          ),
+          if (goal > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              over
+                  ? '${hoursLabel(other - goal)} over your ${hoursLabel(goal)} limit'
+                  : '${hoursLabel(goal - other)} left of your ${hoursLabel(goal)} limit',
+              style: TextStyle(
+                color: over ? Hive.danger : Hive.muted,
+                fontSize: 10.5,
+                fontWeight: over ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

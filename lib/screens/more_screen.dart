@@ -244,7 +244,7 @@ class MoreScreen extends StatelessWidget {
               icon: Icons.timer_outlined,
               color: Hive.primary,
               title: 'Pomodoro focus timer',
-              subtitle: '25-minute focus blocks with 5-minute breaks',
+              subtitle: 'Focus blocks with breaks, music and app blocking',
               onTap: () => _push(context, const FocusTimerScreen()),
             ),
             _MenuTile(
@@ -252,8 +252,8 @@ class MoreScreen extends StatelessWidget {
               color: Hive.blue,
               title: 'Screen time',
               subtitle: state.allowedApps.isEmpty
-                  ? 'Today\'s screen time; choose the apps focus allows'
-                  : 'Today\'s screen time minus ${state.allowedApps.length} focus-allowed app${state.allowedApps.length == 1 ? '' : 's'}',
+                  ? 'Today, last 7 days and a daily limit; choose allowed apps'
+                  : 'Today, last 7 days and a limit · ${state.allowedApps.length} allowed app${state.allowedApps.length == 1 ? '' : 's'}',
               onTap: () => _push(context, const ScreenTimeScreen()),
             ),
             _MenuTile(
