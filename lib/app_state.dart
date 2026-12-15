@@ -843,6 +843,49 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> updateEntry(
+    String id, {
+    required String subject,
+    required String topic,
+    required int weekday,
+    required int startMin,
+    required int endMin,
+    required String kind,
+    required String room,
+    bool? repeating,
+  }) async {
+    if (me == null) return;
+    final row = <String, dynamic>{
+      'subject': subject.trim(),
+      'topic': topic.trim(),
+      'weekday': weekday,
+      'start_min': startMin,
+      'end_min': endMin,
+      'kind': kind,
+      'room': room.trim(),
+      if (repeating != null) 'is_repeating': repeating,
+    };
+    busy = true;
+    notifyListeners();
+    try {
+      try {
+        await client.from('timetable').update(row).eq('id', id);
+      } catch (_) {
+        await queuePending('timetable', 'update', {
+          'match': {'id': id},
+          'row': row,
+        });
+        rethrow;
+      }
+      await _loadEverything();
+      await _rescheduleAlarms();
+      unawaited(_syncWidget());
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> deleteEntry(String id) async {
     try {
       await client.from('timetable').delete().eq('id', id);

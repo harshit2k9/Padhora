@@ -5,9 +5,12 @@ import '../theme.dart';
 import '../widgets/common.dart';
 
 class AddEntrySheet extends StatefulWidget {
-  const AddEntrySheet({super.key, required this.initialWeekday});
+  const AddEntrySheet({super.key, required this.initialWeekday, this.entry});
 
   final int initialWeekday;
+
+  /// When set, the sheet edits this slot instead of creating a new one.
+  final TimetableEntry? entry;
 
   @override
   State<AddEntrySheet> createState() => _AddEntrySheetState();
@@ -26,7 +29,25 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
   final Set<int> _targets = <int>{};
   bool _saving = false;
   bool _repeating = true;
-  late Set<int> _days = {widget.initialWeekday};
+  late Set<int> _days;
+
+  bool get _isEdit => widget.entry != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.entry;
+    _days = {e?.weekday ?? widget.initialWeekday};
+    if (e != null) {
+      _subject.text = e.subject;
+      _topic.text = e.topic;
+      _room.text = e.room;
+      _kind = e.kind;
+      _startMin = e.startMin;
+      _endMin = e.endMin;
+      _repeating = e.isRepeating;
+    }
+  }
 
   @override
   void dispose() {
@@ -81,22 +102,40 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     try {
-      await state.addEntry(
-        subject: _subject.text,
-        topic: _topic.text,
-        weekdays: _days.toList()..sort(),
-        startMin: _startMin,
-        endMin: _endMin,
-        kind: _kind,
-        room: _room.text,
-        shareWithSection: _share,
-        sectionIds: _targets.toList(),
-        repeating: _kind == 'study' ? _repeating : true,
-      );
+      if (_isEdit) {
+        await state.updateEntry(
+          widget.entry!.id,
+          subject: _subject.text,
+          topic: _topic.text,
+          weekday: _days.first,
+          startMin: _startMin,
+          endMin: _endMin,
+          kind: _kind,
+          room: _room.text,
+          repeating: _kind == 'study' ? _repeating : true,
+        );
+      } else {
+        await state.addEntry(
+          subject: _subject.text,
+          topic: _topic.text,
+          weekdays: _days.toList()..sort(),
+          startMin: _startMin,
+          endMin: _endMin,
+          kind: _kind,
+          room: _room.text,
+          shareWithSection: _share,
+          sectionIds: _targets.toList(),
+          repeating: _kind == 'study' ? _repeating : true,
+        );
+      }
       if (!mounted) return;
       showToast(
         context,
-        _share ? 'Added for your whole section · alarms set' : 'Slot added · alarm set',
+        _isEdit
+            ? 'Slot updated · alarms refreshed'
+            : _share
+                ? 'Added for your whole section · alarms set'
+                : 'Slot added · alarm set',
       );
       navigator.pop(true);
     } catch (e) {
@@ -138,10 +177,10 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'New timetable slot',
-                        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
+                        _isEdit ? 'Edit timetable slot' : 'New timetable slot',
+                        style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
                       ),
                     ),
                     IconButton(
@@ -198,7 +237,7 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                SectionLabel('Repeat on'),
+                SectionLabel(_isEdit ? 'Day' : 'Repeat on'),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -206,7 +245,11 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                     for (var d = 1; d <= 7; d++)
                       GestureDetector(
                         onTap: () => setState(() {
-                          _days.contains(d) ? _days.remove(d) : _days.add(d);
+                          if (_isEdit) {
+                            _days = {d};
+                          } else {
+                            _days.contains(d) ? _days.remove(d) : _days.add(d);
+                          }
                         }),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 150),
@@ -297,7 +340,7 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                     prefixIcon: const Icon(Icons.place_outlined, size: 19, color: Hive.muted),
                   ),
                 ),
-                if (isAdmin) ...[
+                if (isAdmin && !_isEdit) ...[
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
@@ -404,13 +447,19 @@ class _AddEntrySheetState extends State<AddEntrySheet> {
                           height: 20,
                           child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
                         )
-                      : Text(_share ? 'Add for everyone' : 'Add to timetable'),
+                      : Text(_isEdit
+                          ? 'Save changes'
+                          : _share
+                              ? 'Add for everyone'
+                              : 'Add to timetable'),
                 ),
                 const SizedBox(height: 8),
-                const Center(
+                Center(
                   child: Text(
-                    'Long-press a slot to remove it',
-                    style: TextStyle(color: Hive.muted, fontSize: 11),
+                    _isEdit
+                        ? 'Changes apply to this weekly slot'
+                        : 'Long-press a slot to remove it',
+                    style: const TextStyle(color: Hive.muted, fontSize: 11),
                   ),
                 ),
               ],
