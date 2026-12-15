@@ -1,6 +1,7 @@
 {
-  "siteId": "3f6d2b8a-9c41-4e7a-b5d2-8a1f6c3e9d07",
-  "name": "padhora-web",
-  "productionUrl": "https://padhora-web-xi6e3z.freebuff.site",
-  "previewUrl": "https://padhora-web-xi6e3z-preview.freebuff.site"
+  "siteId": "1b5df83f-427c-4a33-b371-eae71ca86e1e",
+  "name": "padhora",
+  "productionUrl": "https://padhora.freebuff.site",
+  "previewUrl": "https://padhora-rm13li-preview.freebuff.site",
+  "replacedChatId": "76140472-f2d8-4802-af18-c52807d903f2"
 }
