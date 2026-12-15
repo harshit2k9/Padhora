@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../models.dart';
 import '../theme.dart';
@@ -16,14 +17,19 @@ class ScheduleScreen extends StatefulWidget {
 
 class _ScheduleScreenState extends State<ScheduleScreen> {
   late int _day = DateTime.now().weekday;
+  /// 0 = this week, -1 = last week, 1 = next week.
+  int _weekOffset = 0;
 
   @override
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
     if (!state.ready) return const Center(child: Loader());
 
-    final monday = DateTime.now()
-        .subtract(Duration(days: DateTime.now().weekday - 1));
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final monday = startOfWeek(now).add(Duration(days: 7 * _weekOffset));
+    final selectedDate = monday.add(Duration(days: _day - 1));
+    final isFuture = selectedDate.isAfter(today);
     final dayEntries = state.entriesFor(_day);
     final shared = dayEntries.where((e) => e.isShared).length;
     final personal = dayEntries.length - shared;
@@ -75,10 +81,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             const SizedBox(height: 8),
             const GroupFilterBar(),
             const SizedBox(height: 8),
+            _WeekNav(
+              monday: monday,
+              offset: _weekOffset,
+              onPrev: () => setState(() => _weekOffset--),
+              onNext: () => setState(() => _weekOffset++),
+              onToday: () => setState(() {
+                _weekOffset = 0;
+                _day = DateTime.now().weekday;
+              }),
+            ),
+            const SizedBox(height: 10),
             _WeekStrip(
               monday: monday,
               selected: _day,
+              todayWeekday: _weekOffset == 0 ? now.weekday : 0,
               countFor: (day) => state.entriesFor(day).length,
+              doneFor: (day) => state
+                  .entriesFor(day)
+                  .where((e) => state.isCompleted(e, monday.add(Duration(days: day - 1))))
+                  .length,
               onSelect: (day) => setState(() => _day = day),
             ),
             const SizedBox(height: 20),
@@ -86,7 +108,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    '${weekdayFull[_day - 1]} · ${dayEntries.length} slot${dayEntries.length == 1 ? '' : 's'}',
+                    '${weekdayFull[_day - 1]} ${selectedDate.day} ${DateFormat('MMM').format(selectedDate)} · ${dayEntries.length} slot${dayEntries.length == 1 ? '' : 's'}',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -113,9 +135,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               ...dayEntries.map(
                 (entry) => EntryTile(
                   entry: entry,
-                  done: state.isCompleted(entry),
+                  done: state.isCompleted(entry, selectedDate),
                   busy: state.busy,
-                  onToggle: () => _toggle(context, entry),
+                  onToggle: () => _toggle(context, entry, selectedDate, isFuture),
+                  onEdit: entry.ownerId == state.me?.id ||
+                          (entry.isShared && state.isAdminOf(entry.sectionId))
+                      ? () => _openEditSheet(context, entry)
+                      : null,
                   onFocus: () => _startFocus(context, entry),
                   onDelete: () => _confirmDelete(context, entry),
                 ),
@@ -141,7 +167,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ],
             const SizedBox(height: 18),
             const SectionLabel('Week at a glance'),
-            _WeekOverview(state: state),
+            _WeekOverview(
+              state: state,
+              monday: monday,
+              selectedDay: _day,
+              todayWeekday: _weekOffset == 0 ? now.weekday : 0,
+              onSelect: (day) => setState(() => _day = day),
+            ),
           ],
         ),
       ),
@@ -153,14 +185,33 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _toggle(BuildContext context, TimetableEntry entry) async {
+  Future<void> _openEditSheet(BuildContext context, TimetableEntry entry) async {
+    await showHiveSheet(
+      context,
+      AddEntrySheet(initialWeekday: entry.weekday, entry: entry),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggle(
+    BuildContext context,
+    TimetableEntry entry,
+    DateTime date,
+    bool isFuture,
+  ) async {
+    if (isFuture) {
+      showToast(context, 'You can mark this done on its day or later.');
+      return;
+    }
     final state = HiveScope.of(context);
     try {
-      final done = await state.toggleComplete(entry, DateTime.now());
+      final done = await state.toggleComplete(entry, date);
       if (!context.mounted) return;
       showToast(
         context,
-        done == true ? '✅ Done · +${entry.isStudy ? 10 : 8} points' : 'Marked as not done',
+        done == true
+            ? '✅ Done · +${entry.isStudy ? 10 : 8} points'
+            : 'Marked as not done',
       );
     } catch (_) {
       if (!context.mounted) return;
@@ -218,22 +269,127 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 }
 
+class _WeekNav extends StatelessWidget {
+  const _WeekNav({
+    required this.monday,
+    required this.offset,
+    required this.onPrev,
+    required this.onNext,
+    required this.onToday,
+  });
+
+  final DateTime monday;
+  final int offset;
+  final VoidCallback onPrev;
+  final VoidCallback onNext;
+  final VoidCallback onToday;
+
+  @override
+  Widget build(BuildContext context) {
+    final sunday = monday.add(const Duration(days: 6));
+    final fmt = DateFormat('d MMM');
+    final title = offset == 0
+        ? 'This week'
+        : '${fmt.format(monday)} – ${fmt.format(sunday)}';
+    return Row(
+      children: [
+        _NavArrow(icon: Icons.chevron_left_rounded, onTap: onPrev),
+        Expanded(
+          child: Column(
+            children: [
+              Text(
+                title,
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                offset == 0
+                    ? '${fmt.format(monday)} – ${fmt.format(sunday)}'
+                    : offset == -1
+                        ? 'Previous week'
+                        : offset == 1
+                            ? 'Next week'
+                            : offset < 0
+                                ? '${-offset} weeks ago'
+                                : 'In $offset weeks',
+                style: const TextStyle(fontSize: 10.5, color: Hive.muted),
+              ),
+            ],
+          ),
+        ),
+        if (offset != 0)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: GestureDetector(
+              onTap: onToday,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Hive.primarySoft,
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: Hive.primary.withValues(alpha: 0.4)),
+                ),
+                child: const Text(
+                  'Today',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Hive.primary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        _NavArrow(icon: Icons.chevron_right_rounded, onTap: onNext),
+      ],
+    );
+  }
+}
+
+class _NavArrow extends StatelessWidget {
+  const _NavArrow({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: Hive.surface,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: Hive.line),
+        ),
+        child: Icon(icon, size: 20, color: Hive.text),
+      ),
+    );
+  }
+}
+
 class _WeekStrip extends StatelessWidget {
   const _WeekStrip({
     required this.monday,
     required this.selected,
+    required this.todayWeekday,
     required this.countFor,
+    required this.doneFor,
     required this.onSelect,
   });
 
   final DateTime monday;
   final int selected;
+  final int todayWeekday;
   final int Function(int day) countFor;
+  final int Function(int day) doneFor;
   final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final today = DateTime.now().weekday;
+    final today = todayWeekday;
     return Row(
       children: [
         for (var i = 0; i < 7; i++)
@@ -282,9 +438,11 @@ class _WeekStrip extends StatelessWidget {
                         shape: BoxShape.circle,
                         color: countFor(i + 1) == 0
                             ? Colors.transparent
-                            : selected == i + 1
-                                ? Colors.white
-                                : Hive.muted,
+                            : doneFor(i + 1) == countFor(i + 1)
+                                ? (selected == i + 1 ? Colors.white : Hive.mint)
+                                : selected == i + 1
+                                    ? Colors.white
+                                    : Hive.muted,
                       ),
                     ),
                   ],
@@ -298,33 +456,100 @@ class _WeekStrip extends StatelessWidget {
 }
 
 class _WeekOverview extends StatelessWidget {
-  const _WeekOverview({required this.state});
+  const _WeekOverview({
+    required this.state,
+    required this.monday,
+    required this.selectedDay,
+    required this.todayWeekday,
+    required this.onSelect,
+  });
 
   final dynamic state;
+  final DateTime monday;
+  final int selectedDay;
+  final int todayWeekday;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
+    final dateFor = (int day) => monday.add(Duration(days: day - 1));
     return HiveCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              '${DateFormat('d MMM').format(monday)} – ${DateFormat('d MMM').format(monday.add(const Duration(days: 6)))}',
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Hive.muted),
+            ),
+          ),
           for (var day = 1; day <= 7; day++)
             Builder(builder: (context) {
               final entries = state.entriesFor(day) as List<TimetableEntry>;
+              final date = dateFor(day);
+              final isSelected = day == selectedDay;
+              final isToday = day == todayWeekday;
+              final color = isSelected || isToday ? Hive.primary : Hive.muted;
               return Padding(
-                padding: const EdgeInsets.only(bottom: 9),
-                child: Row(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: isSelected ? Hive.primarySoft : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => onSelect(day),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: isSelected
+                              ? Hive.primary.withValues(alpha: 0.45)
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     SizedBox(
-                      width: 34,
-                      child: Text(
-                        weekdayNames[day - 1],
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: day == DateTime.now().weekday ? Hive.primary : Hive.muted,
-                        ),
+                      width: 44,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                weekdayNames[day - 1],
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w700,
+                                  color: color,
+                                ),
+                              ),
+                              if (isToday && !isSelected)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 3),
+                                  width: 4,
+                                  height: 4,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Hive.primary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          Text(
+                            '${date.day}',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                              color: color.withValues(alpha: 0.75),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     Expanded(
@@ -339,30 +564,47 @@ class _WeekOverview extends StatelessWidget {
                           : Wrap(
                               spacing: 5,
                               runSpacing: 5,
-                              children: entries
-                                  .map(
-                                    (e) => Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: Hive.subjectColor(e.subject)
-                                            .withValues(alpha: e.isStudy ? 0.12 : 0.22),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
+                              children: entries.map((e) {
+                                final done = state.isCompleted(e, date) == true;
+                                final c = Hive.subjectColor(e.subject);
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: c.withValues(
+                                        alpha: done ? 0.10 : (e.isStudy ? 0.12 : 0.22)),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: done
+                                        ? Border.all(color: c.withValues(alpha: 0.45))
+                                        : null,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (done) ...[
+                                        Icon(Icons.check_rounded, size: 11, color: c),
+                                        const SizedBox(width: 2),
+                                      ],
+                                      Text(
                                         '${fmtMinutes(e.startMin).replaceAll(':00', '')} ${e.subject}',
                                         style: TextStyle(
                                           fontSize: 9.5,
-                                          color: Hive.subjectColor(e.subject),
+                                          color: done ? c.withValues(alpha: 0.75) : c,
                                           fontWeight: FontWeight.w600,
+                                          decoration: done ? TextDecoration.lineThrough : null,
                                         ),
                                       ),
-                                    ),
-                                  )
-                                  .toList(),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
                             ),
                     ),
                   ],
+                ),
+                      ),
+                    ),
+                  ),
                 ),
               );
             }),

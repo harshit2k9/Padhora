@@ -42,6 +42,28 @@ const S = {
   filter: new Set(),
   rankScope: 'group',
   resourceCat: 'all',
+  resourceSubject: 'all',
+  doubtSubject: 'all',
+  doubtQuery: '',
+  searchQuery: '',
+  groupFilter: null,
+  schedDay: null,
+  weekOffset: 0,
+  focusSessions: [],
+  archives: [],
+  focusEntryId: null,
+  focus: {
+    focusMin: 25,
+    breakMin: 5,
+    secondsLeft: 25 * 60,
+    running: false,
+    onBreak: false,
+    focusedSec: 0,
+    ticker: null,
+    musicOn: true,
+    musicTrack: 'calm',
+    musicVolume: 0.85,
+  },
   notifChannel: null,
   chatChannel: null,
   focusLeft: 25 * 60,
@@ -100,6 +122,15 @@ function subjectColor(name) {
   for (const ch of String(name || 'x')) h = (h * 31 + ch.charCodeAt(0)) & 0x7fffffff;
   return PALETTE[h % PALETTE.length];
 }
+function hexA(hex, alpha) {
+  const h = String(hex || '#7c5cff').replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const n = parseInt(full, 16) || 0;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+function fmtDay(d) {
+  return new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
 function avatarHtml(name, color, size = 34) {
   const initials = String(name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   return `<div class="avatar" style="width:${size}px;height:${size}px;background:${color || '#7c5cff'};font-size:${Math.round(size * 0.36)}px">${esc(initials)}</div>`;
@@ -135,11 +166,18 @@ async function boot() {
 }
 
 function resetState() {
+  if (S.focus.ticker) { clearInterval(S.focus.ticker); S.focus.ticker = null; }
+  focusMusicStop();
+  S.focus = { focusMin: 25, breakMin: 5, secondsLeft: 25 * 60, running: false, onBreak: false, focusedSec: 0, ticker: null, musicOn: true, musicTrack: 'calm', musicVolume: 0.85 };
+  loadFocusPrefs();
   S.me = null; S.groups = []; S.active = null; S.entries = []; S.completions = [];
   S.exams = []; S.assignments = []; S.attendance = []; S.notifications = []; S.people = [];
   S.resources = []; S.upvotes = new Set(); S.doubts = []; S.answers = []; S.members = [];
   S.messages = []; S.achievements = []; S.myBadges = new Set(); S.examTopics = [];
   S.weekly = {}; S.pointsByDay = {}; S.chatId = null; S.view = 'today'; S.filter = new Set();
+  S.groupFilter = null; S.schedDay = null; S.weekOffset = 0; S.searchQuery = '';
+  S.focusSessions = []; S.archives = []; S.focusEntryId = null;
+  S.resourceSubject = 'all'; S.doubtSubject = 'all';
   if (S.notifChannel) { sb.removeChannel(S.notifChannel); S.notifChannel = null; }
   if (S.chatChannel) { sb.removeChannel(S.chatChannel); S.chatChannel = null; }
 }
@@ -224,7 +262,7 @@ async function loadWorkspace() {
   const scope = ids.length
     ? `owner_id.eq.${uid},and(is_shared.eq.true,section_id.in.(${ids.join(',')}))`
     : `owner_id.eq.${uid}`;
-  const [entries, completions, exams, assignments, feedback, attendance, people, weekly, events] = await Promise.all([
+  const [entries, completions, exams, assignments, feedback, attendance, people, weekly, events, focus, archives] = await Promise.all([
     entryQuery.or(scope).order('weekday').order('start_min'),
     sb.from('completions').select('entry_id,on_date,done').eq('user_id', uid),
     ids.length ? sb.from('exams').select('*').in('section_id', ids).order('exam_date') : Promise.resolve({ data: [] }),
@@ -235,7 +273,11 @@ async function loadWorkspace() {
     sb.rpc('weekly_points'),
     sb.from('points_events').select('delta,created_at').eq('user_id', uid)
       .gte('created_at', dayKey(new Date(Date.now() - 14 * 86400000))),
+    sb.from('focus_sessions').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(500),
+    sb.from('semester_archives').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
   ]);
+  S.focusSessions = focus.data || [];
+  S.archives = archives.data || [];
 
   S.entries = entries.data || [];
   const done = (completions.data || []).filter((r) => r.done !== false).map((r) => `${r.entry_id}|${String(r.on_date).slice(0, 10)}`);
@@ -400,6 +442,10 @@ const sendChatFile = guard(async (file) => {
 });
 
 const toggleComplete = guard(async (entryId, key) => {
+  if (parseDay(key) > parseDay(dayKey(new Date()))) {
+    toast('You can mark this done on its day or later.', true);
+    return;
+  }
   const marker = `${entryId}|${key}`;
   const isDone = S.completions.includes(marker);
   if (isDone) {
@@ -433,12 +479,37 @@ const addEntry = guard(async (data) => {
   render();
 });
 
+const updateEntry = guard(async (id, data) => {
+  const { error } = await sb.from('timetable').update({
+    subject: data.subject, topic: data.topic, weekday: data.weekday,
+    start_min: data.startMin, end_min: data.endMin, kind: data.kind, room: data.room,
+  }).eq('id', id);
+  if (error) throw error;
+  await reloadEntries();
+  closeModal();
+  toast('Slot updated.');
+  render();
+});
+
 const deleteEntry = guard(async (id) => {
   const { error } = await sb.from('timetable').delete().eq('id', id);
   if (error) throw error;
   S.entries = S.entries.filter((e) => e.id !== id);
   closeModal();
   toast('Slot removed.');
+  render();
+});
+
+const updateExam = guard(async (id, data) => {
+  const { error } = await sb.from('exams').update({
+    subject: data.subject, title: data.title, exam_date: data.date,
+    start_time: toTimeValue(data.startMin) + ':00', duration_min: data.durationMin,
+    room: data.room,
+  }).eq('id', id);
+  if (error) throw error;
+  S.exams = (await sb.from('exams').select('*').in('section_id', groupIds()).order('exam_date')).data || [];
+  closeModal();
+  toast('Exam updated.');
   render();
 });
 
@@ -852,15 +923,182 @@ const archiveSemester = guard(async (label) => {
   await loadAll();
 });
 
-const logFocus = guard(async (minutes) => {
+const logFocus = guard(async (minutes, subject) => {
   if (minutes < 5) return;
-  const { error } = await sb.from('focus_sessions').insert({
-    user_id: S.me.id, subject: 'Focus session', on_date: dayKey(new Date()), minutes,
+  const row = {
+    user_id: S.me.id, subject: subject || 'Focus session', on_date: dayKey(new Date()), minutes,
+  };
+  const { error } = await sb.from('focus_sessions').insert(row);
+  if (error) throw error;
+  S.focusSessions.unshift({ ...row, created_at: new Date().toISOString() });
+  await refreshPoints();
+  toast(`Saved ${minutes} focused minutes.`);
+  render();
+});
+
+/* ------------------------------------------------------- focus timer */
+const FOCUS_TRACKS = { calm: 'Calm piano', lofi: 'Lofi beats', rain: 'Soft rain' };
+let focusAudio = null;
+function loadFocusPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem('padhora_focus') || '{}');
+    if (p.musicOn != null) S.focus.musicOn = Boolean(p.musicOn);
+    if (p.musicTrack && FOCUS_TRACKS[p.musicTrack]) S.focus.musicTrack = p.musicTrack;
+    if (p.musicVolume != null) S.focus.musicVolume = Math.max(0, Math.min(1, Number(p.musicVolume)));
+  } catch (_) {}
+}
+function saveFocusPrefs() {
+  try {
+    localStorage.setItem('padhora_focus', JSON.stringify({
+      musicOn: S.focus.musicOn, musicTrack: S.focus.musicTrack, musicVolume: S.focus.musicVolume,
+    }));
+  } catch (_) {}
+}
+function focusMusicStop() {
+  if (focusAudio && !focusAudio.paused) focusAudio.pause();
+}
+function focusMusicSync() {
+  const f = S.focus;
+  if (!focusAudio) {
+    focusAudio = new Audio();
+    focusAudio.loop = true;
+    focusAudio.preload = 'auto';
+  }
+  const wanted = `audio/${f.musicTrack}.mp3`;
+  const trackChanged = focusAudio.dataset.track !== f.musicTrack;
+  if (trackChanged) {
+    focusAudio.src = wanted;
+    focusAudio.dataset.track = f.musicTrack;
+  }
+  focusAudio.volume = Math.max(0, Math.min(1, Number(f.musicVolume)));
+  const shouldPlay = f.musicOn && f.running && !f.onBreak;
+  if (shouldPlay) {
+    if (focusAudio.paused || trackChanged) {
+      const p = focusAudio.play();
+      if (p && p.catch) p.catch(() => toast('Could not play the focus music. Check your browser audio permission.', true));
+    }
+  } else if (!focusAudio.paused) {
+    focusAudio.pause();
+  }
+}
+function fmtClock(sec) {
+  const s = Math.max(0, asInt(sec));
+  const m = Math.floor(s / 60), r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+function focusStart() {
+  if (S.focus.running) return;
+  S.focus.running = true;
+  S.focus.ticker = setInterval(focusTick, 1000);
+  focusMusicSync();
+  focusPaint();
+}
+function focusPause() {
+  S.focus.running = false;
+  if (S.focus.ticker) { clearInterval(S.focus.ticker); S.focus.ticker = null; }
+  focusMusicSync();
+  focusPaint();
+}
+function focusReset() {
+  focusPause();
+  S.focus.onBreak = false;
+  S.focus.focusedSec = 0;
+  S.focus.secondsLeft = S.focus.focusMin * 60;
+  render();
+}
+function focusSet(focusMin, breakMin) {
+  focusPause();
+  S.focus.focusMin = Math.max(1, asInt(focusMin) || 25);
+  S.focus.breakMin = Math.max(0, breakMin == null ? 5 : asInt(breakMin));
+  S.focus.onBreak = false;
+  S.focus.focusedSec = 0;
+  S.focus.secondsLeft = S.focus.focusMin * 60;
+  render();
+}
+function focusTick() {
+  const f = S.focus;
+  if (!f.running) return;
+  f.secondsLeft -= 1;
+  if (!f.onBreak) f.focusedSec += 1;
+  if (f.secondsLeft <= 0) {
+    if (f.onBreak) {
+      f.onBreak = false;
+      f.secondsLeft = f.focusMin * 60;
+      toast('Break over. Back to focus.');
+    } else if (f.breakMin > 0) {
+      f.onBreak = true;
+      f.secondsLeft = f.breakMin * 60;
+      toast('Focus block done. Take a break.');
+    } else {
+      focusPause();
+      f.secondsLeft = f.focusMin * 60;
+    }
+    focusMusicSync();
+  }
+  focusPaint();
+}
+function focusPaint() {
+  if (S.view !== 'focus') return;
+  const clock = $('#focus-clock');
+  if (clock) clock.textContent = fmtClock(S.focus.secondsLeft);
+  const total = (S.focus.onBreak ? S.focus.breakMin : S.focus.focusMin) * 60;
+  const bar = $('#focus-bar');
+  if (bar && total > 0) {
+    bar.style.width = `${Math.max(0, Math.min(100, ((total - S.focus.secondsLeft) / total) * 100))}%`;
+  }
+  const mins = $('#focus-mins');
+  if (mins) mins.textContent = `${Math.floor(S.focus.focusedSec / 60)} min focused`;
+  const phase = $('#focus-phase');
+  if (phase) phase.textContent = S.focus.onBreak ? 'Break' : (S.focus.running ? 'Focusing' : 'Ready');
+}
+const saveFocusSession = guard(async () => {
+  const minutes = Math.floor(S.focus.focusedSec / 60);
+  if (minutes < 5) { toast('Focus for at least 5 minutes to save a session.', true); return; }
+  let subject = 'Focus session';
+  if (S.focusEntryId) {
+    const entry = S.entries.find((e) => e.id === S.focusEntryId);
+    if (entry) subject = entry.subject;
+  }
+  focusPause();
+  S.focus.focusedSec = 0;
+  S.focus.onBreak = false;
+  S.focus.secondsLeft = S.focus.focusMin * 60;
+  S.focusEntryId = null;
+  await logFocus(minutes, subject);
+});
+
+loadFocusPrefs();
+
+/* ------------------------------------------------------ group admin */
+const regenerateInviteCode = guard(async (sectionId) => {
+  const { error } = await sb.rpc('regenerate_invite_code', { p_section: asInt(sectionId) });
+  if (error) throw error;
+  toast('New invite code ready.');
+  await loadAll();
+});
+const setMemberRole = guard(async (userId, role) => {
+  const { error } = await sb.rpc('set_member_role', {
+    p_section: S.active.id, p_user: userId, p_role: role,
   });
   if (error) throw error;
-  await refreshPoints();
-  toast(`Logged ${minutes} focused minutes.`);
+  await loadMembers();
+  toast(role === 'admin' ? 'Promoted to admin.' : 'Changed to student.');
   render();
+  openMembersModal();
+});
+const removeMember = guard(async (userId) => {
+  const { error } = await sb.rpc('remove_section_member', { p_section: S.active.id, p_user: userId });
+  if (error) throw error;
+  await loadMembers();
+  toast('Member removed.');
+  render();
+  openMembersModal();
+});
+const transferOwnership = guard(async (userId) => {
+  const { error } = await sb.rpc('transfer_section_ownership', { p_section: S.active.id, p_user: userId });
+  if (error) throw error;
+  toast('Ownership transferred.');
+  await loadAll();
 });
 
 /* ---------------------------------------------------------------- modal */
@@ -891,6 +1129,8 @@ const NAV = [
   ['doubts', '?', 'Doubts'],
   ['rank', '♛', 'Rank'],
   ['stats', '◔', 'Stats'],
+  ['focus', '◷', 'Focus'],
+  ['search', '⌕', 'Search'],
   ['notifications', '◉', 'Alerts'],
   ['groups', '◍', 'Groups'],
   ['settings', '⚙', 'Settings'],
@@ -1019,7 +1259,7 @@ function renderShell() {
 function renderView() {
   const host = $('#view');
   if (!host) return;
-  if (!S.active && !['groups', 'settings', 'notifications', 'schedule', 'today', 'stats', 'rank'].includes(S.view)) {
+  if (!S.active && !['groups', 'settings', 'notifications', 'schedule', 'today', 'stats', 'rank', 'focus', 'search'].includes(S.view)) {
     S.view = 'groups';
   }
   const fn = Views[S.view] || Views.today;
@@ -1087,11 +1327,48 @@ function streakDays() {
   }
   return streak;
 }
+function visibleEntries() {
+  return S.entries.filter((e) => S.groupFilter == null || asInt(e.section_id) === asInt(S.groupFilter));
+}
 function entriesForDay(date) {
   const idx = weekdayIndex(date) + 1;
-  return S.entries.filter((e) => asInt(e.weekday) === idx).sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
+  return visibleEntries().filter((e) => asInt(e.weekday) === idx).sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
 }
-function isDoneToday(entry, key) { return S.completions.includes(`${entry.id}|${key}`); }
+function isDoneOn(entry, key) { return S.completions.includes(`${entry.id}|${key}`); }
+function isDoneToday(entry, key) { return isDoneOn(entry, key); }
+function isAdminOf(sectionId) {
+  if (sectionId == null) return false;
+  return S.groups.some((g) => asInt(g.id) === asInt(sectionId) && g.role === 'admin');
+}
+function mondayForWeek() {
+  const d = startOfWeek(new Date());
+  d.setDate(d.getDate() + 7 * asInt(S.weekOffset));
+  return d;
+}
+function selectedWeekDay() { return asInt(S.schedDay) || weekdayIndex(new Date()) + 1; }
+function selectedDateKey() {
+  const d = mondayForWeek();
+  d.setDate(d.getDate() + selectedWeekDay() - 1);
+  return dayKey(d);
+}
+function dateKeyForWeekday(weekday) {
+  const d = mondayForWeek();
+  d.setDate(d.getDate() + asInt(weekday) - 1);
+  return dayKey(d);
+}
+function groupFilterBar() {
+  if (S.groups.length < 2) return '';
+  return `<div class="wrap" style="margin-bottom:12px">
+    <button class="chip ${S.groupFilter == null ? 'active' : ''}" data-gfilter="all">All groups</button>
+    ${S.groups.map((g) => `<button class="chip ${asInt(S.groupFilter) === asInt(g.id) ? 'active' : ''}" data-gfilter="${g.id}">${esc(g.name)}</button>`).join('')}
+  </div>`;
+}
+function wireGroupFilter() {
+  $$('[data-gfilter]').forEach((b) => b.onclick = () => {
+    S.groupFilter = b.dataset.gfilter === 'all' ? null : asInt(b.dataset.gfilter);
+    render();
+  });
+}
 function nextSlot() {
   const now = new Date();
   const key = dayKey(now);

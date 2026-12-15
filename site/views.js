@@ -11,21 +11,24 @@ function pageHead(title, subtitle, action = '') {
 
 function slotHtml(entry, key, options = {}) {
   const color = subjectColor(entry.subject);
-  const done = isDoneToday(entry, key);
-  const canDelete = !entry.is_shared && entry.owner_id === S.me.id;
-  return `<div class="slot">
+  const done = isDoneOn(entry, key);
+  const canEdit = options.edit && (entry.owner_id === S.me.id || (entry.is_shared && isAdminOf(entry.section_id)));
+  const canDelete = entry.owner_id === S.me.id || (entry.is_shared && isAdminOf(entry.section_id));
+  return `<div class="slot" style="${done ? 'border-color:rgba(34,193,166,.45)' : ''}">
     <i class="bar" style="background:${color}"></i>
     <div class="grow">
       <div class="when">${fmtRange(asInt(entry.start_min), asInt(entry.end_min))}${entry.room ? ' · ' + esc(entry.room) : ''}</div>
       <div class="title">${esc(entry.subject)}</div>
       <div class="sub">${entry.topic ? esc(entry.topic) + ' · ' : ''}${entry.kind === 'study' ? 'Study block' : 'Class'}${entry.is_shared ? ' · section' : ''}</div>
-    </div>
-    <div class="row" style="gap:6px">
-      ${options.attendance
-        ? `<button class="btn small-btn soft" data-attend="${esc(entry.subject)}" data-key="${key}">Present</button>
-           <button class="btn small-btn ghost" data-absent="${esc(entry.subject)}" data-key="${key}">Absent</button>`
-        : `<button class="icon-btn" title="${done ? 'Mark not done' : 'Mark done'}" data-complete="${esc(entry.id)}" data-key="${key}">${done ? '✓' : '○'}</button>`}
-      ${canDelete ? `<button class="icon-btn" title="Delete slot" data-del-entry="${esc(entry.id)}">🗑</button>` : ''}
+      <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">
+        ${options.attendance
+          ? `<button class="btn small-btn soft" data-attend="${esc(entry.subject)}" data-key="${key}">Present</button>
+             <button class="btn small-btn ghost" data-absent="${esc(entry.subject)}" data-key="${key}">Absent</button>`
+          : `<button class="btn small-btn ${done ? 'done-pill' : 'soft'}" data-complete="${esc(entry.id)}" data-key="${key}">${done ? '✓ Done' : 'Mark done'}</button>`}
+        ${canEdit ? `<button class="btn small-btn ghost" data-edit-entry="${esc(entry.id)}">Edit</button>` : ''}
+        ${!options.attendance ? `<button class="btn small-btn ghost" data-focus-entry="${esc(entry.id)}">Focus</button>` : ''}
+        ${canDelete ? `<button class="btn small-btn ghost" data-del-entry="${esc(entry.id)}" title="Delete slot">🗑</button>` : ''}
+      </div>
     </div>
   </div>`;
 }
@@ -42,9 +45,14 @@ Views.today = () => {
     ? Math.round(summary.reduce((a, s) => a + s.present, 0) / summary.reduce((a, s) => a + s.total, 0) * 100) : 0;
   const finished = today.filter((e) => e.kind === 'class' && asInt(e.end_min) <= now.getHours() * 60 + now.getMinutes());
   const pending = finished.filter((e) => !S.attendance.some((a) => String(a.on_date).slice(0, 10) === key && a.subject === e.subject));
+  const lowAttendance = summary.filter((s) => s.percent < 75);
+  const dueSoon = S.assignments.filter((a) => !a.submitted)
+    .sort((a, b) => new Date(a.due_at) - new Date(b.due_at)).slice(0, 2);
+  const nextExam = S.exams.filter((e) => parseDay(e.exam_date) >= parseDay(key)).sort((a, b) => String(a.exam_date).localeCompare(String(b.exam_date)))[0];
 
   return `${pageHead(`Hi, ${esc((S.me.name || '').split(' ')[0])}`, now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }),
     `<button class="btn small-btn" data-add-entry>+ Add slot</button>`)}
+    ${groupFilterBar()}
     <div class="hero-card">
       <div class="glow"></div>
       <div class="between" style="position:relative">
@@ -68,46 +76,356 @@ Views.today = () => {
     ${pending.length ? `<div class="section-title">Confirm attendance</div>
       ${pending.map((e) => slotHtml(e, key, { attendance: true })).join('')}` : ''}
 
+    ${lowAttendance.length ? `<div class="card" style="margin-top:12px;border-color:rgba(255,138,76,.32);background:rgba(255,138,76,.07)">
+      <b class="small">⚠ Attendance below 75%</b>
+      <div class="small muted" style="margin-top:3px">${esc(lowAttendance.map((s) => `${s.subject} ${s.percent}%`).join(' · '))}</div>
+    </div>` : ''}
+
     <div class="section-title">Today · ${WEEK_FULL[weekdayIndex(now)]}</div>
-    ${today.length ? today.map((e) => slotHtml(e, key)).join('') : `<div class="empty"><div class="big">☀</div><b>Nothing planned today</b>Add a class or study block, or check your week in Schedule.</div>`}`;
+    ${today.length ? today.map((e) => slotHtml(e, key)).join('') : `<div class="empty"><div class="big">☀</div><b>Nothing planned today</b>Add a class or study block, or check your week in Schedule.</div>`}
+
+    ${dueSoon.length ? `<div class="section-title">Due soon</div>
+      ${dueSoon.map((a) => `<div class="card tight between" style="margin-bottom:8px">
+        <div class="grow"><div class="small" style="font-weight:700">${esc(a.title)}</div>
+        <div class="tiny muted">${esc(a.subject)} · due ${esc(prettyDate(a.due_at))}</div></div>
+        <button class="btn small-btn soft" data-submit="${a.id}">Submit</button>
+      </div>`).join('')}` : ''}
+    ${nextExam ? `<div class="section-title">Next exam</div>
+      <div class="card tight between">
+        <div class="grow"><div class="small" style="font-weight:700">${esc(nextExam.subject)}${nextExam.title ? ' · ' + esc(nextExam.title) : ''}</div>
+        <div class="tiny muted">${esc(prettyDate(nextExam.exam_date))} · ${esc(String(nextExam.start_time || '').slice(0, 5))}${nextExam.room ? ' · ' + esc(nextExam.room) : ''}</div></div>
+        <span class="pill" style="background:rgba(255,138,76,.15);color:var(--orange)">${Math.max(0, Math.round((parseDay(nextExam.exam_date) - parseDay(key)) / 86400000))}d</span>
+      </div>` : ''}`;
 };
 Views.mount.today = () => {
-  $$('[data-add-entry]').forEach((b) => b.onclick = openEntryModal);
+  $$('[data-add-entry]').forEach((b) => b.onclick = () => openEntryModal());
+  wireGroupFilter();
   wireSlotActions();
   $$('[data-attend]').forEach((b) => b.onclick = () => markAttendance(b.dataset.attend, b.dataset.key, 'present'));
   $$('[data-absent]').forEach((b) => b.onclick = () => markAttendance(b.dataset.absent, b.dataset.key, 'absent'));
+  $$('[data-submit]').forEach((b) => b.onclick = () => {
+    const a = S.assignments.find((x) => x.id === b.dataset.submit);
+    if (a) submitAssignment(a);
+  });
 };
 
 function wireSlotActions() {
   $$('[data-complete]').forEach((b) => b.onclick = () => toggleComplete(b.dataset.complete, b.dataset.key));
+  $$('[data-edit-entry]').forEach((b) => b.onclick = () => {
+    const entry = S.entries.find((e) => e.id === b.dataset.editEntry);
+    if (entry) openEntryModal(entry);
+  });
+  $$('[data-focus-entry]').forEach((b) => b.onclick = () => {
+    S.focusEntryId = b.dataset.focusEntry;
+    S.view = 'focus';
+    render();
+  });
   $$('[data-del-entry]').forEach((b) => b.onclick = () => {
     if (confirm('Delete this slot? Points from completed runs are taken back.')) deleteEntry(b.dataset.delEntry);
   });
 }
 
 /* ------------------------------------------------------------- schedule */
+function weekNavHtml() {
+  const monday = mondayForWeek();
+  const sunday = new Date(monday); sunday.setDate(sunday.getDate() + 6);
+  const offset = asInt(S.weekOffset);
+  const title = offset === 0 ? 'This week' : `${fmtDay(monday)} – ${fmtDay(sunday)}`;
+  const sub = offset === 0 ? `${fmtDay(monday)} – ${fmtDay(sunday)}`
+    : offset === -1 ? 'Previous week' : offset === 1 ? 'Next week'
+      : offset < 0 ? `${-offset} weeks ago` : `In ${offset} weeks`;
+  return `<div class="week-nav">
+    <button class="icon-btn" data-week-prev title="Previous week">‹</button>
+    <div class="grow" style="text-align:center">
+      <b style="font-size:13.5px">${esc(title)}</b>
+      <div class="tiny muted">${esc(sub)}</div>
+    </div>
+    ${offset !== 0 ? `<button class="chip active" data-week-today>Today</button>` : ''}
+    <button class="icon-btn" data-week-next title="Next week">›</button>
+  </div>`;
+}
+
+function weekStripHtml() {
+  const monday = mondayForWeek();
+  const selected = selectedWeekDay();
+  const isThisWeek = asInt(S.weekOffset) === 0;
+  const todayWeekday = weekdayIndex(new Date()) + 1;
+  return `<div class="week-strip">${WEEK.map((label, i) => {
+    const day = i + 1;
+    const d = new Date(monday); d.setDate(d.getDate() + i);
+    const key = dayKey(d);
+    const list = entriesForDay(d);
+    const doneCount = list.filter((e) => isDoneOn(e, key)).length;
+    const dot = !list.length ? 'transparent' : doneCount === list.length ? 'var(--mint)' : 'var(--muted)';
+    const active = selected === day;
+    const isToday = isThisWeek && todayWeekday === day;
+    return `<button class="week-day ${active ? 'active' : ''} ${isToday ? 'today' : ''}" data-sched-day="${day}">
+      <span class="wd">${label}</span>
+      <b>${d.getDate()}</b>
+      <i class="dot" style="background:${dot}"></i>
+    </button>`;
+  }).join('')}</div>`;
+}
+
+function weekOverviewHtml() {
+  const monday = mondayForWeek();
+  const selected = selectedWeekDay();
+  const isThisWeek = asInt(S.weekOffset) === 0;
+  const todayWeekday = weekdayIndex(new Date()) + 1;
+  const sunday = new Date(monday); sunday.setDate(sunday.getDate() + 6);
+  const rows = WEEK.map((label, i) => {
+    const day = i + 1;
+    const d = new Date(monday); d.setDate(d.getDate() + i);
+    const key = dayKey(d);
+    const list = entriesForDay(d);
+    const isSelected = day === selected;
+    const isToday = isThisWeek && todayWeekday === day;
+    const color = isSelected || isToday ? 'var(--primary)' : 'var(--muted)';
+    return `<button class="ov-row ${isSelected ? 'active' : ''}" data-ov-day="${day}">
+      <span class="ov-day" style="color:${color}">
+        <span><b>${label}</b>${isToday && !isSelected ? '<i class="today-dot"></i>' : ''}</span>
+        <span class="tiny">${d.getDate()}</span>
+      </span>
+      <span class="wrap grow" style="gap:5px">
+        ${list.length ? list.map((e) => {
+          const done = isDoneOn(e, key);
+          const c = subjectColor(e.subject);
+          return `<span class="ov-slot ${done ? 'done' : ''}" style="background:${hexA(c, done ? 0.10 : (e.kind === 'study' ? 0.12 : 0.22))};color:${c};${done ? `border-color:${hexA(c, 0.45)}` : ''}">
+            ${done ? '✓ ' : ''}<span style="${done ? 'text-decoration:line-through' : ''}">${fmtMin(asInt(e.start_min)).replace(':00', '')} ${esc(e.subject)}</span></span>`;
+        }).join('') : '<span class="tiny muted" style="opacity:.6">Free</span>'}
+      </span>
+    </button>`;
+  }).join('');
+  return `<div class="card" style="padding:14px 12px">
+    <div class="tiny muted" style="margin-bottom:8px">${esc(fmtDay(monday))} – ${esc(fmtDay(sunday))}</div>
+    ${rows}
+  </div>`;
+}
+
 Views.schedule = () => {
-  const grouped = WEEK.map((label, i) => ({
-    label: WEEK_FULL[i],
-    list: S.entries.filter((e) => asInt(e.weekday) === i + 1).sort((a, b) => asInt(a.start_min) - asInt(b.start_min)),
-  }));
+  const now = new Date();
+  const today = parseDay(dayKey(now));
+  const selectedDay = selectedWeekDay();
+  const key = selectedDateKey();
+  const date = parseDay(key);
+  const isFuture = date > today;
+  const dayEntries = entriesForDay(date);
+  const shared = dayEntries.filter((e) => e.is_shared).length;
+  const personal = dayEntries.length - shared;
+  const heading = `${WEEK_FULL[selectedDay - 1]} ${fmtDay(date)} · ${dayEntries.length} slot${dayEntries.length === 1 ? '' : 's'}`;
   return `${pageHead('Schedule', 'Your week. Section classes show for everyone.', `<button class="btn small-btn ghost" data-export-ics>Export .ics</button><button class="btn small-btn" data-add-entry>+ Add slot</button>`)}
-    ${grouped.map((day) => `<div class="section-title">${day.label}</div>
-      ${day.list.length
-        ? day.list.map((e) => slotHtml(e, dayKeyForWeekday(e.weekday))).join('')
-        : `<div class="card tight muted small">Nothing on ${day.label}.</div>`}`).join('')}`;
+    ${groupFilterBar()}
+    ${weekNavHtml()}
+    ${weekStripHtml()}
+    <div class="between" style="margin-top:18px;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+      <b style="font-size:15px">${esc(heading)}</b>
+      <span class="wrap" style="gap:6px">
+        ${personal > 0 ? `<span class="pill" style="background:rgba(34,193,166,.14);color:var(--mint)">${personal} mine</span>` : ''}
+        ${shared > 0 ? `<span class="pill" style="background:rgba(76,154,255,.14);color:var(--blue)">${shared} section</span>` : ''}
+      </span>
+    </div>
+    ${dayEntries.length
+      ? dayEntries.map((e) => slotHtml(e, key, { edit: true })).join('')
+      : `<div class="empty"><div class="big">▦</div><b>Nothing planned for ${WEEK_FULL[selectedDay - 1]}${isFuture ? ' (upcoming)' : ''}</b>Add a class or a study block. The reminder is set for you.</div>`}
+    <div class="section-title">Week at a glance</div>
+    ${weekOverviewHtml()}`;
 };
 Views.mount.schedule = () => {
-  $$('[data-add-entry]').forEach((b) => b.onclick = openEntryModal);
+  $$('[data-add-entry]').forEach((b) => b.onclick = () => openEntryModal());
   $$('[data-export-ics]').forEach((b) => b.onclick = exportCalendar);
+  $$('[data-week-prev]').forEach((b) => b.onclick = () => { S.weekOffset = asInt(S.weekOffset) - 1; render(); });
+  $$('[data-week-next]').forEach((b) => b.onclick = () => { S.weekOffset = asInt(S.weekOffset) + 1; render(); });
+  $$('[data-week-today]').forEach((b) => b.onclick = () => {
+    S.weekOffset = 0;
+    S.schedDay = weekdayIndex(new Date()) + 1;
+    render();
+  });
+  $$('[data-sched-day]').forEach((b) => b.onclick = () => { S.schedDay = asInt(b.dataset.schedDay); render(); });
+  $$('[data-ov-day]').forEach((b) => b.onclick = () => { S.schedDay = asInt(b.dataset.ovDay); render(); });
+  wireGroupFilter();
   wireSlotActions();
 };
-function dayKeyForWeekday(weekday) {
-  const now = new Date();
-  const diff = (asInt(weekday) - (weekdayIndex(now) + 1) + 7) % 7;
-  const d = new Date(now); d.setDate(d.getDate() + diff);
-  return dayKey(d);
+
+/* --------------------------------------------------------------- focus */
+Views.focus = () => {
+  const f = S.focus;
+  const entry = S.focusEntryId ? S.entries.find((e) => e.id === S.focusEntryId) : null;
+  const todayKey = dayKey(new Date());
+  const sessionsToday = S.focusSessions.filter((s) => String(s.on_date || '').slice(0, 10) === todayKey);
+  const minsToday = sessionsToday.reduce((a, s) => a + asInt(s.minutes), 0);
+  const total = (f.onBreak ? f.breakMin : f.focusMin) * 60;
+  const pct = total > 0 ? Math.max(0, Math.min(100, ((total - f.secondsLeft) / total) * 100)) : 0;
+  const phase = f.onBreak ? 'Break' : f.running ? 'Focusing' : 'Ready';
+  return `${pageHead('Focus timer', 'Pomodoro focus blocks with automatic breaks')}
+    <div class="stat-grid" style="margin-top:0">
+      <div class="stat"><b>${sessionsToday.length}</b><span>sessions today</span></div>
+      <div class="stat"><b>${minsToday} min</b><span>focused today</span></div>
+      <div class="stat"><b>${Math.floor(f.focusedSec / 60)} min</b><span>this session</span></div>
+      <div class="stat"><b>${f.focusMin} / ${f.breakMin}</b><span>focus / break</span></div>
+    </div>
+    <div class="section-title">Presets</div>
+    <div class="wrap" style="margin-bottom:12px">
+      <button class="chip ${f.focusMin === 25 && f.breakMin === 5 ? 'active' : ''}" data-focus-preset="25,5">25 / 5</button>
+      <button class="chip ${f.focusMin === 50 && f.breakMin === 10 ? 'active' : ''}" data-focus-preset="50,10">50 / 10</button>
+    </div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="between"><b class="small">Custom minutes</b><span class="tiny muted">Focus / break</span></div>
+      <div class="row" style="margin-top:10px">
+        <input id="focus-custom-focus" type="number" min="1" max="180" value="${f.focusMin}" style="width:90px" aria-label="Focus minutes">
+        <input id="focus-custom-break" type="number" min="0" max="60" value="${f.breakMin}" style="width:90px" aria-label="Break minutes">
+        <button class="btn small-btn" data-focus-custom>Set</button>
+      </div>
+    </div>
+    <div class="card focus-clock-card">
+      ${entry ? `<div class="tiny muted" style="margin-bottom:6px">For: ${esc(entry.subject)}${entry.topic ? ' · ' + esc(entry.topic) : ''}</div>` : ''}
+      <div class="tiny" id="focus-phase" style="color:var(--primary);font-weight:700;letter-spacing:1px;text-transform:uppercase">${phase}</div>
+      <div id="focus-clock" class="focus-clock">${fmtClock(f.secondsLeft)}</div>
+      <div class="progress"><i id="focus-bar" style="width:${pct}%;background:var(--grad)"></i></div>
+      <div class="between" style="margin-top:8px;gap:10px;flex-wrap:wrap">
+        <span class="small muted" id="focus-mins">${Math.floor(f.focusedSec / 60)} min focused</span>
+        <span class="tiny muted">+2 points per 5 minutes · max 4 rewarded hours a day</span>
+      </div>
+      <div class="row" style="margin-top:16px;flex-wrap:wrap">
+        <button class="btn" style="flex:1" data-focus-start>${f.running ? 'Pause' : 'Start'}</button>
+        <button class="btn ghost" data-focus-reset>Reset</button>
+        <button class="btn soft" data-focus-save>Save session</button>
+      </div>
+      ${entry ? `<button class="btn ghost small-btn" style="margin-top:10px" data-focus-clear>Clear slot link</button>` : ''}
+    </div>
+    <div class="section-title">Focus music</div>
+    <div class="card">
+      <div class="between">
+        <div class="grow"><b class="small">${f.musicOn ? 'Music on' : 'Music off'}</b>
+          <div class="small muted">Plays a looping track while the focus timer runs.</div></div>
+        <button class="btn small-btn ${f.musicOn ? 'soft' : 'ghost'}" data-music-toggle>${f.musicOn ? 'On' : 'Turn on'}</button>
+      </div>
+      ${f.musicOn ? `<div class="wrap" style="margin-top:12px">
+        ${Object.entries(FOCUS_TRACKS).map(([id, label]) => `<button class="chip ${f.musicTrack === id ? 'active' : ''}" data-music-track="${id}">${esc(label)}</button>`).join('')}
+      </div>
+      <div class="row" style="margin-top:12px;gap:10px">
+        <span class="small muted" style="white-space:nowrap">Volume</span>
+        <input id="music-volume" type="range" min="0" max="1" step="0.05" value="${f.musicVolume}" style="flex:1;padding:0">
+        <span class="small muted" style="width:38px;text-align:right">${Math.round(f.musicVolume * 100)}%</span>
+      </div>` : ''}
+    </div>
+    <div class="section-title">Recent sessions</div>
+    ${S.focusSessions.slice(0, 8).map((s) => `<div class="list-item">
+      <div class="ico-box" style="background:var(--primary-soft);color:#cfc4ff">◷</div>
+      <div class="grow"><div class="title">${esc(s.subject || 'Focus session')}</div><div class="sub">${esc(prettyDate(s.created_at))} · ${asInt(s.minutes)} min</div></div>
+    </div>`).join('') || '<div class="small muted">No focus sessions yet.</div>'}`;
+};
+Views.mount.focus = () => {
+  $$('[data-focus-preset]').forEach((b) => b.onclick = () => {
+    const [fm, bm] = b.dataset.focusPreset.split(',').map(Number);
+    focusSet(fm, bm);
+  });
+  $$('[data-focus-custom]').forEach((b) => b.onclick = () => {
+    const fm = asInt(($('#focus-custom-focus') || {}).value) || 25;
+    const bmInput = $('#focus-custom-break');
+    const bm = bmInput ? Math.max(0, asInt(bmInput.value) || 0) : 5;
+    focusSet(fm, bm);
+  });
+  $$('[data-focus-start]').forEach((b) => b.onclick = () => {
+    if (S.focus.running) { focusPause(); b.textContent = 'Start'; }
+    else { focusStart(); b.textContent = 'Pause'; }
+  });
+  $$('[data-focus-reset]').forEach((b) => b.onclick = focusReset);
+  $$('[data-focus-save]').forEach((b) => b.onclick = () => saveFocusSession());
+  $$('[data-focus-clear]').forEach((b) => b.onclick = () => { S.focusEntryId = null; render(); });
+  $$('[data-music-toggle]').forEach((b) => b.onclick = () => {
+    S.focus.musicOn = !S.focus.musicOn;
+    saveFocusPrefs();
+    focusMusicSync();
+    render();
+  });
+  $$('[data-music-track]').forEach((b) => b.onclick = () => {
+    S.focus.musicTrack = b.dataset.musicTrack;
+    saveFocusPrefs();
+    focusMusicSync();
+    render();
+  });
+  const vol = $('#music-volume');
+  if (vol) vol.oninput = () => {
+    S.focus.musicVolume = Math.max(0, Math.min(1, Number(vol.value) || 0));
+    const pct = vol.parentElement && vol.parentElement.querySelector('span:last-child');
+    if (pct) pct.textContent = `${Math.round(S.focus.musicVolume * 100)}%`;
+    saveFocusPrefs();
+    focusMusicSync();
+  };
+  focusPaint();
+};
+
+/* -------------------------------------------------------------- search */
+function personName(id) {
+  const p = S.people.find((x) => x.id === id) || {};
+  return p.name || 'Student';
 }
+function searchResultsHtml() {
+  const q = String(S.searchQuery || '').trim().toLowerCase();
+  if (!q) {
+    return `<div class="empty"><div class="big">⌕</div><b>Search everything</b>Find timetable slots, exams, assignments, chat messages, resources and doubts.</div>`;
+  }
+  const hit = (v) => String(v == null ? '' : v).toLowerCase().includes(q);
+  const groups = [
+    ['Timetable', visibleEntries().filter((e) => hit(e.subject) || hit(e.topic) || hit(e.room)).map((e) => ({
+      title: e.subject + (e.topic ? ` · ${e.topic}` : ''),
+      sub: `${WEEK_FULL[asInt(e.weekday) - 1]} · ${fmtRange(asInt(e.start_min), asInt(e.end_min))}`,
+      view: 'schedule',
+    }))],
+    ['Exams', S.exams.filter((e) => hit(e.subject) || hit(e.title) || hit(e.room)).map((e) => ({
+      title: e.subject + (e.title ? ` · ${e.title}` : ''),
+      sub: `${prettyDate(e.exam_date)} · ${String(e.start_time || '').slice(0, 5)}`,
+      view: 'exams',
+    }))],
+    ['Assignments', S.assignments.filter((a) => hit(a.subject) || hit(a.title) || hit(a.details)).map((a) => ({
+      title: `${a.subject} · ${a.title}`,
+      sub: `Due ${prettyDate(a.due_at)}`,
+      view: 'assignments',
+    }))],
+    ['Chat', S.messages.filter((m) => hit(m.body)).slice(-20).map((m) => ({
+      title: m.body || m.file_name || 'File',
+      sub: `${personName(m.user_id)} · chat`,
+      view: 'section',
+    }))],
+    ['Resources', S.resources.filter((r) => hit(r.subject) || hit(r.title) || hit(r.file_name)).map((r) => ({
+      title: r.title || r.file_name,
+      sub: `${r.subject} · ${r.category}`,
+      view: 'resources',
+    }))],
+    ['Doubts', S.doubts.filter((d) => hit(d.subject) || hit(d.title) || hit(d.body)).map((d) => ({
+      title: d.title,
+      sub: `${d.subject} · ${personName(d.user_id)}`,
+      view: 'doubts',
+    }))],
+  ];
+  const total = groups.reduce((a, [, list]) => a + list.length, 0);
+  if (!total) return `<div class="empty"><div class="big">⌕</div><b>No matches for “${esc(S.searchQuery.trim())}”</b>Try a subject, topic, room or file name.</div>`;
+  return groups.filter(([, list]) => list.length).map(([label, list]) => `<div class="section-title">${label} · ${list.length}</div>
+    ${list.map((r) => `<button class="list-item pick-row" data-search-goto="${r.view}">
+      <span class="grow"><span class="title ellipsis" style="display:block">${esc(r.title)}</span><span class="sub">${esc(r.sub)}</span></span>
+      <span class="muted">›</span>
+    </button>`).join('')}`).join('');
+}
+function wireSearchResults() {
+  $$('[data-search-goto]').forEach((b) => b.onclick = () => { S.view = b.dataset.searchGoto; render(); });
+}
+Views.search = () => `${pageHead('Search everything', 'Timetable, exams, assignments, chat, resources and doubts')}
+  <div class="card" style="margin-bottom:12px">
+    <input id="search-box" placeholder="Search everything…" value="${esc(S.searchQuery)}" autocomplete="off">
+  </div>
+  <div id="search-results">${searchResultsHtml()}</div>`;
+Views.mount.search = () => {
+  const box = $('#search-box');
+  if (!box) return;
+  box.focus();
+  box.oninput = () => {
+    S.searchQuery = box.value;
+    const host = $('#search-results');
+    if (host) host.innerHTML = searchResultsHtml();
+    wireSearchResults();
+  };
+  wireSearchResults();
+};
 
 /* ----------------------------------------------------------------- chat */
 Views.section = () => {
@@ -170,7 +488,8 @@ Views.exams = () => {
         </div>
         <div class="row" style="gap:6px">
           <button class="btn small-btn ghost" data-topics="${e.id}">Topics${topics.length ? ` ${done}/${topics.length}` : ''}</button>
-          ${e.created_by === S.me.id || S.active.role === 'admin' ? `<button class="icon-btn" data-del-exam="${e.id}" title="Delete exam">🗑</button>` : ''}
+          ${e.created_by === S.me.id || isAdminOf(e.section_id) ? `<button class="icon-btn" data-edit-exam="${e.id}" title="Edit exam">✎</button>
+          <button class="icon-btn" data-del-exam="${e.id}" title="Delete exam">🗑</button>` : ''}
         </div>
       </div>
     </div>`;
@@ -181,7 +500,11 @@ Views.exams = () => {
     ${past.length ? `<div class="section-title">Past</div>${past.slice(0, 10).map(card).join('')}` : ''}`;
 };
 Views.mount.exams = () => {
-  $$('[data-add-exam]').forEach((b) => b.onclick = openExamModal);
+  $$('[data-add-exam]').forEach((b) => b.onclick = () => openExamModal());
+  $$('[data-edit-exam]').forEach((b) => b.onclick = () => {
+    const exam = S.exams.find((x) => x.id === b.dataset.editExam);
+    if (exam) openExamModal(exam);
+  });
   $$('[data-del-exam]').forEach((b) => b.onclick = () => { if (confirm('Delete this exam?')) deleteExam(b.dataset.delExam); });
   $$('[data-topics]').forEach((b) => b.onclick = () => openTopicsModal(b.dataset.topics));
 };
@@ -274,37 +597,69 @@ function neededFor75(s) {
 Views.resources = () => {
   if (!S.active) return `${pageHead('Resources', 'Join a group to see resources')}${emptyNoGroup()}`;
   const cats = [['all', 'All'], ['notes', 'Notes'], ['pyqs', 'PYQs'], ['syllabus', 'Syllabus']];
-  const list = S.resources.filter((r) => S.resourceCat === 'all' || r.category === S.resourceCat);
+  const subjects = Array.from(new Set(S.resources.map((r) => r.subject).filter(Boolean))).sort();
+  const list = S.resources.filter((r) =>
+    (S.resourceCat === 'all' || r.category === S.resourceCat) &&
+    (S.resourceSubject === 'all' || r.subject === S.resourceSubject));
   return `${pageHead('Resources', 'Notes, PYQs and syllabus files from your section', `<button class="btn small-btn" data-add-resource>+ Upload</button>`)}
-    <div class="wrap" style="margin-bottom:14px">${cats.map(([id, label]) => `<button class="chip ${S.resourceCat === id ? 'active' : ''}" data-cat="${id}">${label}</button>`).join('')}</div>
-    ${list.length ? list.map((r) => `<div class="list-item">
-      <div class="ico-box" style="background:${subjectColor(r.subject)}22;color:${subjectColor(r.subject)}">▤</div>
+    <div class="wrap" style="margin-bottom:10px">${cats.map(([id, label]) => `<button class="chip ${S.resourceCat === id ? 'active' : ''}" data-cat="${id}">${label}</button>`).join('')}</div>
+    <div class="row" style="margin-bottom:14px;gap:8px;flex-wrap:wrap">
+      <input id="resource-search" class="grow" style="min-width:180px" placeholder="Search by title, subject or file name" value="" autocomplete="off">
+      ${subjects.length > 1 ? `<select id="resource-subject" style="width:auto;min-width:150px"><option value="all">All subjects</option>${subjects.map((s) => `<option value="${esc(s)}" ${S.resourceSubject === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
+    </div>
+    <div id="resource-list">${list.length ? list.map((r) => `<div class="list-item resource-row" data-search="${esc(`${r.title || ''} ${r.subject || ''} ${r.file_name || ''}`.toLowerCase())}">
+      <div class="ico-box" style="background:${hexA(subjectColor(r.subject), 0.16)};color:${subjectColor(r.subject)}">▤</div>
       <div class="grow">
         <div class="title ellipsis">${esc(r.title || r.file_name)}</div>
         <div class="sub">${esc(r.subject)} · ${esc(r.category)} · ${relative(r.created_at)}</div>
       </div>
       <button class="chip ${S.upvotes.has(r.id) ? 'active' : ''}" data-upvote="${r.id}">▲ ${asInt(r.upvotes)}</button>
       <a class="btn small-btn ghost" href="${esc(safeLink(r.file_url))}" target="_blank" rel="noopener">Open</a>
-    </div>`).join('') : `<div class="empty"><div class="big">▤</div><b>No files here yet</b>Upload notes or PYQs for your section.</div>`}`;
+    </div>`).join('') : `<div class="empty"><div class="big">▤</div><b>No files here yet</b>Upload notes or PYQs for your section.</div>`}</div>
+    ${list.length ? `<div id="resource-empty" class="empty hidden"><div class="big">⌕</div><b>No matches</b>Try a different search or subject.</div>` : ''}`;
 };
+function filterResourceDom() {
+  const q = String((($('#resource-search') || {}).value) || '').trim().toLowerCase();
+  let shown = 0;
+  $$('#resource-list .resource-row').forEach((el) => {
+    const match = !q || (el.dataset.search || '').includes(q);
+    el.classList.toggle('hidden', !match);
+    if (match) shown++;
+  });
+  const empty = $('#resource-empty');
+  if (empty) empty.classList.toggle('hidden', shown > 0);
+}
 Views.mount.resources = () => {
   $$('[data-cat]').forEach((b) => b.onclick = () => { S.resourceCat = b.dataset.cat; render(); });
+  const subject = $('#resource-subject');
+  if (subject) subject.onchange = () => { S.resourceSubject = subject.value; render(); };
+  const search = $('#resource-search');
+  if (search) search.oninput = filterResourceDom;
   $$('[data-upvote]').forEach((b) => b.onclick = () => {
     const r = S.resources.find((x) => x.id === b.dataset.upvote);
     if (r) toggleUpvote(r);
   });
-  $$('[data-add-resource]').forEach((b) => b.onclick = openResourceModal);
+  $$('[data-add-resource]').forEach((b) => b.onclick = () => openResourceModal());
 };
 
 /* ---------------------------------------------------------------- doubts */
 Views.doubts = () => {
   if (!S.active) return `${pageHead('Doubts', 'Join a group to ask doubts')}${emptyNoGroup()}`;
+  const subjects = Array.from(new Set(S.doubts.map((d) => d.subject).filter(Boolean))).sort();
+  const list = S.doubts.filter((d) => S.doubtSubject === 'all' || d.subject === S.doubtSubject);
   return `${pageHead('Doubts', 'Ask your section and accept the best answer', `<button class="btn small-btn" data-ask>+ Ask</button>`)}
-    ${S.doubts.length ? S.doubts.map((d) => {
+    <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+      <input id="doubt-search" class="grow" style="min-width:180px" placeholder="Search doubts" autocomplete="off">
+    </div>
+    ${subjects.length ? `<div class="wrap" style="margin-bottom:12px">
+      <button class="chip ${S.doubtSubject === 'all' ? 'active' : ''}" data-doubt-subject="all">All</button>
+      ${subjects.map((s) => `<button class="chip ${S.doubtSubject === s ? 'active' : ''}" data-doubt-subject="${esc(s)}">${esc(s)}</button>`).join('')}
+    </div>` : ''}
+    <div id="doubt-list">${list.length ? list.map((d) => {
       const answers = S.answers.filter((a) => a.doubt_id === d.id);
       const author = S.people.find((p) => p.id === d.user_id) || {};
       const accepted = answers.find((a) => a.id === d.accepted_answer_id);
-      return `<div class="card" style="margin-bottom:10px" data-doubt="${d.id}">
+      return `<div class="card doubt-card" style="margin-bottom:10px" data-doubt="${d.id}" data-search="${esc(`${d.title || ''} ${d.body || ''} ${d.subject || ''}`.toLowerCase())}">
         <div class="between" style="align-items:flex-start">
           <div class="grow">
             <div class="tiny muted">${esc(d.subject)} · ${esc(author.name || 'Student')} · ${relative(d.created_at)}</div>
@@ -317,10 +672,25 @@ Views.doubts = () => {
           </div>
         </div>
       </div>`;
-    }).join('') : `<div class="empty"><div class="big">?</div><b>No doubts yet</b>Ask the first question.</div>`}`;
+    }).join('') : `<div class="empty"><div class="big">?</div><b>No doubts yet</b>Ask the first question.</div>`}</div>
+    ${list.length ? `<div id="doubt-empty" class="empty hidden"><div class="big">⌕</div><b>No matches</b>Try a different search or subject.</div>` : ''}`;
 };
+function filterDoubtDom() {
+  const q = String((($('#doubt-search') || {}).value) || '').trim().toLowerCase();
+  let shown = 0;
+  $$('#doubt-list .doubt-card').forEach((el) => {
+    const match = !q || (el.dataset.search || '').includes(q);
+    el.classList.toggle('hidden', !match);
+    if (match) shown++;
+  });
+  const empty = $('#doubt-empty');
+  if (empty) empty.classList.toggle('hidden', shown > 0);
+}
 Views.mount.doubts = () => {
-  $$('[data-ask]').forEach((b) => b.onclick = openDoubtModal);
+  $$('[data-ask]').forEach((b) => b.onclick = () => openDoubtModal());
+  $$('[data-doubt-subject]').forEach((b) => b.onclick = () => { S.doubtSubject = b.dataset.doubtSubject; render(); });
+  const search = $('#doubt-search');
+  if (search) search.oninput = filterDoubtDom;
   $$('[data-open-doubt]').forEach((b) => b.onclick = () => openDoubt(b.dataset.openDoubt));
   $$('[data-doubt]').forEach((c) => c.onclick = (e) => {
     if (e.target.closest('button')) return;
@@ -407,6 +777,36 @@ Views.stats = () => {
   const summary = myAttendanceSummary();
   const overall = summary.length
     ? Math.round(summary.reduce((a, s) => a + s.present, 0) / summary.reduce((a, s) => a + s.total, 0) * 100) : 0;
+  const weekStart = startOfWeek(new Date());
+  const weekKeys = [];
+  for (let i = 0; i < 7; i++) { const d = new Date(weekStart); d.setDate(d.getDate() + i); weekKeys.push(dayKey(d)); }
+  const entryMinutes = (e) => Math.max(0, asInt(e.end_min) - asInt(e.start_min));
+  const plannedMin = visibleEntries().reduce((a, e) => a + entryMinutes(e), 0);
+  const completedMin = visibleEntries().reduce((a, e) => {
+    const idx = asInt(e.weekday) - 1;
+    return a + (weekKeys[idx] && isDoneOn(e, weekKeys[idx]) ? entryMinutes(e) : 0);
+  }, 0);
+  const focusMinWeek = S.focusSessions
+    .filter((f) => weekKeys.includes(String(f.on_date || '').slice(0, 10)))
+    .reduce((a, f) => a + asInt(f.minutes), 0);
+  const hours = (m) => `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  const activeDays = new Set();
+  S.completions.forEach((m) => { const k = String(m).split('|')[1]; if (k) activeDays.add(k); });
+  S.attendance.forEach((a) => { if (a.status === 'present') activeDays.add(String(a.on_date).slice(0, 10)); });
+  S.focusSessions.forEach((f) => { if (f.on_date) activeDays.add(String(f.on_date).slice(0, 10)); });
+  const calStart = new Date(weekStart); calStart.setDate(calStart.getDate() - 7 * 11);
+  const todayK = dayKey(new Date());
+  const calCells = [];
+  for (let i = 0; i < 12 * 7; i++) {
+    const d = new Date(calStart); d.setDate(d.getDate() + i);
+    const k = dayKey(d);
+    const future = k > todayK;
+    calCells.push(`<i class="cal-cell" style="background:${future ? 'transparent' : activeDays.has(k) ? 'var(--mint)' : 'rgba(42,42,66,.75)'};${k === todayK ? 'outline:1.5px solid var(--primary)' : ''}"></i>`);
+  }
+  const compareBar = (label, value) => `<div style="margin-bottom:12px">
+    <div class="between"><span class="small muted">${label}</span><b class="small">${hours(value)}</b></div>
+    <div class="progress" style="margin-top:6px"><i style="width:${plannedMin > 0 ? Math.min(100, Math.round(value / plannedMin * 100)) : 0}%"></i></div>
+  </div>`;
   return `${pageHead('Stats', 'Your points, streak, focus and badges')}
     <div class="stat-grid">
       <div class="stat"><b>${asInt(S.me.points)}</b><span>Lifetime points</span></div>
@@ -424,19 +824,25 @@ Views.stats = () => {
         </div>`).join('')}
       </div>
     </div>
+    <div class="section-title">Streak calendar</div>
+    <div class="card">
+      <div class="tiny muted" style="margin-bottom:10px">Last 12 weeks · ${activeDays.size} active day${activeDays.size === 1 ? '' : 's'}</div>
+      <div class="cal-grid">${calCells.join('')}</div>
+    </div>
+    <div class="section-title">Planned vs completed</div>
+    <div class="card">
+      ${compareBar('Planned this week', plannedMin)}
+      ${compareBar('Slots completed', completedMin)}
+      ${compareBar('Focus sessions', focusMinWeek)}
+    </div>
     <div class="section-title">Focus timer</div>
-    <form class="card" id="focus-form">
-      <div class="between"><b>Log a focus session</b><span class="small muted">+2 points per 5 minutes</span></div>
-      <div class="row" style="margin-top:10px">
-        <select name="minutes" class="grow">
-          <option value="25">25 minutes</option>
-          <option value="50">50 minutes</option>
-          <option value="5">5 minutes</option>
-          <option value="15">15 minutes</option>
-        </select>
-        <button class="btn" type="submit">Log</button>
+    <div class="card between" style="flex-wrap:wrap;gap:10px">
+      <div class="grow" style="min-width:200px">
+        <b class="small">Pomodoro focus timer</b>
+        <div class="small muted">25/5 or 50/10 blocks, automatic breaks and saved sessions.</div>
       </div>
-    </form>
+      <button class="btn small-btn" data-view="focus">Open focus timer</button>
+    </div>
     <div class="section-title">Badges</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">
       ${S.achievements.map((a) => `<div class="badge-tile ${S.myBadges.has(a.code) ? '' : 'locked'}">
@@ -445,11 +851,7 @@ Views.stats = () => {
     </div>`;
 };
 Views.mount.stats = () => {
-  const form = $('#focus-form');
-  if (form) form.onsubmit = (e) => {
-    e.preventDefault();
-    logFocus(asInt(new FormData(form).get('minutes')));
-  };
+  $$('[data-view]').forEach((b) => b.onclick = () => { S.view = b.dataset.view; render(); });
 };
 function badgeEmoji(icon) {
   return ({ fire: '🔥', check: '✅', assignment: '📝', trophy: '🏆', star: '⭐' })[icon] || '⭐';
@@ -485,7 +887,9 @@ Views.groups = () => `${pageHead('Your groups', 'Join more than one and switch a
         <div class="small muted">${esc(g.branch || 'General')} · Year ${esc(g.year)} · ${asInt(g.member_count)} members · ${esc(g.role)}</div>
         ${g.invite_code ? `<div class="small" style="margin-top:6px">Invite code: <span class="copy-code">${esc(g.invite_code)}</span></div>` : ''}
       </div>
-      <div class="row" style="gap:6px">
+      <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">
+        ${g.is_active && g.role === 'admin' ? `<button class="btn small-btn ghost" data-members>Members</button>
+          <button class="btn small-btn ghost" data-reset-code="${g.id}" title="Reset invite code">↻ Code</button>` : ''}
         ${g.is_active ? '' : `<button class="btn small-btn" data-switch-group="${g.id}">Switch</button>`}
         <button class="icon-btn" data-leave-group="${g.id}" title="Leave group">⏻</button>
       </div>
@@ -501,11 +905,51 @@ Views.mount.groups = () => {
   $$('[data-leave-group]').forEach((b) => b.onclick = () => {
     if (confirm('Leave this group? You can join again with the invite code.')) leaveGroup(asInt(b.dataset.leaveGroup));
   });
-  $$('[data-create-group]').forEach((b) => b.onclick = openCreateGroupModal);
+  $$('[data-create-group]').forEach((b) => b.onclick = () => openCreateGroupModal());
   $$('[data-join-group]').forEach((b) => b.onclick = () => $('#join-form') && $('#join-form').scrollIntoView({ behavior: 'smooth' }));
+  $$('[data-members]').forEach((b) => b.onclick = () => openMembersModal());
+  $$('[data-reset-code]').forEach((b) => b.onclick = () => {
+    if (confirm('Reset the invite code? The old code will stop working.')) regenerateInviteCode(b.dataset.resetCode);
+  });
   const form = $('#join-form');
   if (form) form.onsubmit = (e) => { e.preventDefault(); joinGroup(new FormData(form).get('code')); };
 };
+
+function openMembersModal() {
+  if (!S.active) { toast('Join a group first.', true); return; }
+  const admin = S.active.role === 'admin';
+  const members = S.members.length ? S.members : groupMembers();
+  const others = members.filter((m) => (m.id || '') !== S.me.id && !m.is_me);
+  openModal(`<h3>Members · ${esc(S.active.name)}</h3>
+    <div class="small muted" style="margin-bottom:10px">${members.length} member${members.length === 1 ? '' : 's'}</div>
+    ${members.map((m) => {
+      const name = m.name || 'Student';
+      const isMe = m.id === S.me.id || m.is_me;
+      const role = m.role || 'student';
+      return `<div class="list-item">
+        ${avatarHtml(name, m.color || '#7c5cff', 34)}
+        <div class="grow">
+          <div class="title ellipsis">${esc(name)}${isMe ? ' · you' : ''}</div>
+          <div class="sub">${role === 'admin' ? 'Section admin' : 'Student'} · ${asInt(m.points)} pts</div>
+        </div>
+        ${admin && !isMe ? `<div class="row" style="gap:4px">
+          <button class="btn small-btn ghost" data-member-role="${esc(m.id)}" data-role="${role === 'admin' ? 'student' : 'admin'}">${role === 'admin' ? 'Demote' : 'Promote'}</button>
+          <button class="btn small-btn ghost" data-member-remove="${esc(m.id)}" title="Remove member">✕</button>
+        </div>` : ''}
+      </div>`;
+    }).join('')}
+    ${admin && others.length ? `<div class="section-title" style="margin-top:14px">Transfer ownership</div>
+      <p class="tiny muted" style="margin-bottom:8px">The new owner becomes the primary admin of this group.</p>
+      <div class="wrap">${others.slice(0, 10).map((m) => `<button class="btn small-btn ghost" data-member-transfer="${esc(m.id)}">${esc(m.name || 'Student')}</button>`).join('')}</div>` : ''}
+    <div class="modal-actions"><button class="btn ghost grow" type="button" data-close="1">Close</button></div>`);
+  $$('[data-member-role]').forEach((b) => b.onclick = () => setMemberRole(b.dataset.memberRole, b.dataset.role));
+  $$('[data-member-remove]').forEach((b) => b.onclick = () => {
+    if (confirm('Remove this member from the group?')) removeMember(b.dataset.memberRemove);
+  });
+  $$('[data-member-transfer]').forEach((b) => b.onclick = () => {
+    if (confirm('Make this member the owner?')) transferOwnership(b.dataset.memberTransfer);
+  });
+}
 
 function emptyNoGroup() {
   return `<div class="empty"><div class="big">◍</div><b>No group yet</b>Join a group to use this section.<div style="margin-top:16px"><button class="btn" onclick="S.view='groups';render()">Your groups</button></div></div>`;
@@ -521,6 +965,19 @@ Views.settings = () => `${pageHead('Settings', 'Profile, downloads and your data
     <div class="row" style="margin-top:12px;gap:8px">
       <span class="pill" style="background:rgba(245,196,81,.14);color:var(--gold)">★ ${asInt(S.me.points)} points</span>
       ${S.me.referral_code ? `<span class="pill" style="background:var(--surface-hi);color:var(--muted)">Referral ${esc(S.me.referral_code)}</span>` : ''}
+    </div>
+  </div>
+  <div class="section-title">Refer a classmate</div>
+  <div class="card" style="margin-bottom:10px">
+    <div class="between">
+      <div class="grow"><b class="small">Your referral code</b>
+        <div class="small muted">You and your friend both get +100 points.</div>
+      </div>
+      <span class="copy-code">${esc(S.me.referral_code || '——————')}</span>
+    </div>
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+      <button class="btn small-btn ghost" data-copy-referral>Copy code</button>
+      <button class="btn small-btn ghost" data-copy-invite>Copy invite message</button>
     </div>
   </div>
   <div class="section-title">Reminders</div>
@@ -544,6 +1001,12 @@ Views.settings = () => `${pageHead('Settings', 'Profile, downloads and your data
     <div class="between"><div><b class="small">Archive semester</b><div class="small muted">Snapshot this term, then clear it. Lifetime points stay.</div></div>
       <button class="btn small-btn ghost" data-archive>Archive</button></div>
   </div>
+  <div class="section-title">Past semesters</div>
+  ${S.archives.length ? S.archives.map((a) => `<div class="list-item">
+    <div class="ico-box" style="background:var(--primary-soft);color:#cfc4ff">▥</div>
+    <div class="grow"><div class="title ellipsis">${esc(a.label || 'Semester')}</div>
+    <div class="sub">Archived ${esc(prettyDate(a.created_at))}</div></div>
+  </div>`).join('') : '<div class="card muted small">No archives yet. Archive your current semester to keep a read-only copy.</div>'}
   <div class="section-title">Account</div>
   <button class="btn ghost block" data-signout>Sign out</button>`;
 Views.mount.settings = () => {
@@ -561,70 +1024,106 @@ Views.mount.settings = () => {
     if (label !== null) archiveSemester(label);
   });
   $$('[data-signout]').forEach((b) => b.onclick = () => { if (confirm('Sign out?')) signOut(); });
+  $$('[data-copy-referral]').forEach((b) => b.onclick = () => {
+    const code = S.me.referral_code || '';
+    if (!code) { toast('No referral code yet.', true); return; }
+    copyText(code).then(() => toast('Referral code copied'));
+  });
+  $$('[data-copy-invite]').forEach((b) => b.onclick = () => {
+    const code = S.me.referral_code || '';
+    copyText(`Join me on Padhora — plan your timetable, get reminders automatically and earn points with your section. Use my code ${code} when you sign up. We both get 100 points!`)
+      .then(() => toast('Invite message copied — paste it in your class group'));
+  });
 };
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); } catch (_) {}
+  ta.remove();
+  return Promise.resolve();
+}
 
 /* ---------------------------------------------------------------- modals */
-function openEntryModal() {
-  if (!S.active && !S.me.section_id) {
+function openEntryModal(entry = null) {
+  const editing = Boolean(entry);
+  if (!editing && !S.active && !S.me.section_id) {
     toast('Join a group first, or keep a solo schedule from the Groups tab.', true);
     return;
   }
-  const canShare = S.active && S.active.role === 'admin';
-  openModal(`<h3>Add a slot</h3>
+  const canShare = !editing && S.active && S.active.role === 'admin';
+  const defaultDay = entry ? asInt(entry.weekday) : selectedWeekDay();
+  const startValue = entry ? toTimeValue(asInt(entry.start_min)) : '09:00';
+  const endValue = entry ? toTimeValue(asInt(entry.end_min)) : '10:00';
+  const isStudy = entry && entry.kind === 'study';
+  const daysHtml = editing
+    ? `<select name="day">${WEEK_FULL.map((d, i) => `<option value="${i + 1}" ${i + 1 === defaultDay ? 'selected' : ''}>${d}</option>`).join('')}</select>`
+    : `<div class="wrap">${WEEK.map((d, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" name="day" value="${i + 1}" ${i + 1 === defaultDay ? 'checked' : ''} style="width:auto;margin-right:4px">${d}</label>`).join('')}</div>`;
+  openModal(`<h3>${editing ? 'Edit timetable slot' : 'Add a slot'}</h3>
     <form id="entry-form">
-      <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. Operating Systems"></label>
-      <label class="field"><span>Topic (optional)</span><input name="topic" placeholder="e.g. Deadlocks"></label>
-      <label class="field"><span>Days</span>
-        <div class="wrap">${WEEK.map((d, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" name="day" value="${i + 1}" style="width:auto;margin-right:4px">${d}</label>`).join('')}</div>
-      </label>
+      <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. Operating Systems" value="${esc(entry ? entry.subject : '')}"></label>
+      <label class="field"><span>Topic (optional)</span><input name="topic" placeholder="e.g. Deadlocks" value="${esc(entry && entry.topic ? entry.topic : '')}"></label>
+      <label class="field"><span>${editing ? 'Day' : 'Days'}</span>${daysHtml}</label>
       <div class="row" style="gap:10px">
-        <label class="field grow"><span>Start</span><input name="start" type="time" value="09:00" required></label>
-        <label class="field grow"><span>End</span><input name="end" type="time" value="10:00" required></label>
+        <label class="field grow"><span>Start</span><input name="start" type="time" value="${esc(startValue)}" required></label>
+        <label class="field grow"><span>End</span><input name="end" type="time" value="${esc(endValue)}" required></label>
       </div>
       <div class="row" style="gap:10px">
-        <label class="field grow"><span>Kind</span><select name="kind"><option value="class">Class</option><option value="study">Study block</option></select></label>
-        <label class="field grow"><span>Room (optional)</span><input name="room" placeholder="e.g. B-204"></label>
+        <label class="field grow"><span>Kind</span><select name="kind"><option value="class" ${isStudy ? '' : 'selected'}>Class</option><option value="study" ${isStudy ? 'selected' : ''}>Study block</option></select></label>
+        <label class="field grow"><span>Room (optional)</span><input name="room" placeholder="e.g. B-204" value="${esc(entry && entry.room ? entry.room : '')}"></label>
       </div>
       ${canShare ? `<label class="field"><span>Share with section</span>
         <label class="chip" style="cursor:pointer"><input type="checkbox" name="shared" style="width:auto;margin-right:6px">Every member gets this class</label></label>` : ''}
-      <div class="modal-actions"><button class="btn grow" type="submit">Add slot</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
+      ${editing ? '<p class="tiny muted" style="margin-bottom:4px">Changes apply to this weekly slot.</p>' : ''}
+      <div class="modal-actions"><button class="btn grow" type="submit">${editing ? 'Save changes' : 'Add slot'}</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
     </form>`);
   $('#entry-form').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const days = f.getAll('day').map(Number);
+    const days = editing ? [asInt(f.get('day')) || defaultDay] : f.getAll('day').map(Number);
     if (!days.length) { toast('Pick at least one day.', true); return; }
     const startMin = toMin(f.get('start')), endMin = toMin(f.get('end'));
     if (endMin <= startMin) { toast('End time must be after the start.', true); return; }
-    addEntry({
+    const data = {
       subject: f.get('subject').trim(), topic: (f.get('topic') || '').trim(), weekdays: days,
       startMin, endMin, kind: f.get('kind'), room: (f.get('room') || '').trim(),
       shared: Boolean(f.get('shared')),
-    });
+    };
+    if (editing) {
+      updateEntry(entry.id, { ...data, weekday: days[0] });
+    } else {
+      addEntry(data);
+    }
   };
 }
 
-function openExamModal() {
+function openExamModal(exam = null) {
   if (!S.active) { toast('Join a group first.', true); return; }
-  openModal(`<h3>Add an exam</h3>
+  const editing = Boolean(exam);
+  const startTime = exam ? String(exam.start_time || '09:00').slice(0, 5) : '09:00';
+  openModal(`<h3>${editing ? 'Edit exam' : 'Add an exam'}</h3>
     <form id="exam-form">
-      <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. DBMS"></label>
-      <label class="field"><span>Title (optional)</span><input name="title" placeholder="e.g. Mid semester"></label>
-      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. DBMS" value="${esc(exam ? exam.subject : '')}"></label>
+      <label class="field"><span>Title (optional)</span><input name="title" placeholder="e.g. Mid semester" value="${esc(exam && exam.title ? exam.title : '')}"></label>
+      <label class="field"><span>Date</span><input name="date" type="date" required value="${esc(exam ? String(exam.exam_date).slice(0, 10) : '')}"></label>
       <div class="row" style="gap:10px">
-        <label class="field grow"><span>Start</span><input name="start" type="time" value="09:00" required></label>
-        <label class="field grow"><span>Duration (min)</span><input name="duration" type="number" value="120" min="15" step="15"></label>
+        <label class="field grow"><span>Start</span><input name="start" type="time" value="${esc(startTime)}" required></label>
+        <label class="field grow"><span>Duration (min)</span><input name="duration" type="number" value="${exam ? asInt(exam.duration_min) || 120 : 120}" min="15" step="15"></label>
       </div>
-      <label class="field"><span>Room (optional)</span><input name="room" placeholder="e.g. Hall 2"></label>
-      <div class="modal-actions"><button class="btn grow" type="submit">Add exam</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
+      <label class="field"><span>Room (optional)</span><input name="room" placeholder="e.g. Hall 2" value="${esc(exam && exam.room ? exam.room : '')}"></label>
+      <div class="modal-actions"><button class="btn grow" type="submit">${editing ? 'Save changes' : 'Add exam'}</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
     </form>`);
   $('#exam-form').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    addExam({
+    const data = {
       subject: f.get('subject').trim(), title: (f.get('title') || '').trim(), date: f.get('date'),
       startMin: toMin(f.get('start')), durationMin: asInt(f.get('duration')) || 120, room: (f.get('room') || '').trim(),
-    });
+    };
+    if (editing) updateExam(exam.id, data);
+    else addExam(data);
   };
 }
 
