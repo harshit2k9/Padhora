@@ -605,8 +605,7 @@ class _WeekOverview extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-              );
+                );
             }),
         ],
       ),
