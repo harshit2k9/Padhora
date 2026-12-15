@@ -11,6 +11,7 @@ class EntryTile extends StatelessWidget {
     required this.done,
     this.onToggle,
     this.onDelete,
+    this.onEdit,
     this.onFocus,
     this.showDay = false,
     this.isNow = false,
@@ -21,6 +22,7 @@ class EntryTile extends StatelessWidget {
   final bool done;
   final VoidCallback? onToggle;
   final VoidCallback? onDelete;
+  final VoidCallback? onEdit;
   final VoidCallback? onFocus;
   final bool showDay;
   final bool isNow;
@@ -166,9 +168,76 @@ class EntryTile extends StatelessWidget {
                               entry.isStudy
                                   ? 'Alarm at ${fmtMinutes(entry.startMin)}'
                                   : 'Alarm 30 min before · ${fmtMinutes((entry.startMin - 30).clamp(0, 1439))}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 10.5, color: Hive.muted),
                             ),
                           ),
+                          if (onEdit != null) ...[
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: busy ? null : onEdit,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.edit_outlined, size: 13, color: Hive.muted),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'Edit',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Hive.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (onToggle != null) ...[
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: busy ? null : onToggle,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: done ? Hive.mint : Hive.primarySoft,
+                                  borderRadius: BorderRadius.circular(99),
+                                  border: Border.all(
+                                    color: done
+                                        ? Hive.mint
+                                        : Hive.primary.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      done
+                                          ? Icons.check_circle
+                                          : Icons.check_circle_outline,
+                                      size: 13,
+                                      color: done ? Colors.white : Hive.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      done ? 'Done' : 'Mark done',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: done ? Colors.white : Hive.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -197,26 +266,6 @@ class EntryTile extends StatelessWidget {
                     ),
                   ),
                 ],
-                const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: busy ? null : onToggle,
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 2),
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: done ? Hive.mint : Colors.transparent,
-                      border: Border.all(
-                        color: done ? Hive.mint : Hive.line,
-                        width: 1.6,
-                      ),
-                    ),
-                    child: done
-                        ? const Icon(Icons.check, size: 17, color: Colors.white)
-                        : null,
-                  ),
-                ),
               ],
             ),
           ),
