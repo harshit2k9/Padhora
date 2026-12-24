@@ -51,3 +51,11 @@ app.*.map.json
 android/app/google-services.json
 supabase/functions/.env
 supabase/functions/.env.local
+
+# Local credentials — never commit
+.env
+.env.*
+!.env.example
+android/app/google-services.json
+supabase/functions/.env
+supabase/functions/.env.local
