@@ -120,3 +120,58 @@ footer { border-top:1px solid #ffffff14; background:#070c15; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important;transition:none!important; } }
 
+
+
+/* PADHORA PUBLIC SITE — refreshed visual language */
+:root { --bg:#080e19;--panel:#13233a;--line:rgba(157,183,222,.16);--text:#f2f6fd;--muted:#9aabc3;--blue:#8bb5ff;--mint:#70dfbd;--violet:#b8a8ff; }
+body { background:radial-gradient(ellipse at 72% 7%,rgba(78,119,194,.16),transparent 34%),radial-gradient(ellipse at 5% 38%,rgba(89,89,163,.11),transparent 28%),#080e19;color:var(--text);font-family:'DM Sans',Inter,system-ui,sans-serif; }
+.nav { height:76px;background:rgba(8,14,25,.88);border-bottom:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.12); }
+.brand { font-size:22px;letter-spacing:-1.1px; }
+.brand img { width:39px;height:39px;object-fit:contain;border-radius:12px; }
+.nav nav { gap:27px; }
+.nav nav a { color:#a7b6cc;font-size:12px;font-weight:700;transition:color .18s; }
+.nav nav a:hover { color:#fff; }
+.btn { min-height:42px;border:1px solid rgba(139,181,255,.25);border-radius:12px;background:linear-gradient(135deg,#689bea,#657bd6);box-shadow:0 10px 24px rgba(72,116,192,.2);font-weight:800; }
+.btn:hover { transform:translateY(-2px);filter:brightness(1.08); }
+.hero { position:relative;isolation:isolate;padding-top:90px;padding-bottom:86px; }
+.hero:before { content:"";position:absolute;z-index:-1;right:0;top:80px;width:48%;height:390px;border:1px solid rgba(143,177,233,.14);border-radius:28px;background:radial-gradient(circle at 70% 20%,rgba(118,158,236,.2),transparent 40%),linear-gradient(145deg,rgba(22,41,67,.92),rgba(11,22,39,.85));box-shadow:0 30px 90px rgba(0,0,0,.24); }
+.hero h1 { max-width:680px;font-size:clamp(46px,6.6vw,78px);line-height:.99;letter-spacing:-4px;font-weight:850; }
+.hero h1 .accent { background:linear-gradient(110deg,#8db8ff,#b6a7ff 70%,#78dfc0);-webkit-background-clip:text;background-clip:text;color:transparent; }
+.hero .lede { max-width:510px;color:#a5b4ca;font-size:16px;line-height:1.8; }
+.hero .actions { margin-top:27px;gap:12px; }
+.hero .actions .btn.secondary { background:rgba(255,255,255,.045);border:1px solid var(--line);box-shadow:none;color:#d4e0f2; }
+.hero .trust { color:#8194ae;font-size:11px; }
+.section { padding-top:76px;padding-bottom:82px; }
+.section h2,.how h2,.download h2,.faq h2 { font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-1.8px;font-weight:850; }
+.section .intro,.how .intro,.download .intro { max-width:620px;color:#9aabc3;font-size:14px;line-height:1.8; }
+.feature-grid { gap:15px; }
+.feature,.feature-card,.how-card,.faq-item { border:1px solid var(--line);border-radius:19px;background:linear-gradient(145deg,rgba(21,38,61,.9),rgba(13,25,42,.94));box-shadow:0 12px 32px rgba(0,0,0,.1);transition:transform .2s,border-color .2s; }
+.feature:hover,.feature-card:hover,.how-card:hover { transform:translateY(-3px);border-color:rgba(138,178,244,.34); }
+.feature { padding:22px; }
+.feature .icon { width:43px;height:43px;border-radius:13px;background:rgba(126,166,239,.13);color:#a8c7ff; }
+.feature h3,.how-card h3 { font-size:15px;letter-spacing:-.3px; }
+.feature p,.how-card p { color:#91a4be;font-size:12px;line-height:1.75; }
+.how { padding:78px 0;background:linear-gradient(180deg,transparent,rgba(23,39,62,.48),transparent); }
+.how-grid { gap:14px; }
+.how-card { padding:22px; }
+.how-card .number { color:#91b8ff;font-size:11px;font-weight:850;letter-spacing:1px; }
+.download { margin-top:45px;margin-bottom:70px;padding:42px;border:1px solid rgba(137,177,243,.2);border-radius:25px;background:radial-gradient(circle at 85% 20%,rgba(112,157,235,.18),transparent 35%),linear-gradient(125deg,#192e4a,#101d31);box-shadow:0 22px 60px rgba(0,0,0,.2); }
+.download .btn { margin-top:18px; }
+.download .apk-card,.download .dl { border:1px solid rgba(155,184,226,.18);border-radius:15px;background:rgba(255,255,255,.045); }
+.faq { padding-top:35px;padding-bottom:85px; }
+.faq-item { margin:9px 0;padding:18px 20px; }
+.faq-item summary { color:#eaf0fa;font-weight:750;font-size:13px; }
+.faq-item p { color:#9aabc3;font-size:12px;line-height:1.75; }
+footer { border-top:1px solid var(--line);background:rgba(5,11,20,.6);color:#8194ad; }
+footer a:hover { color:#fff; }
+@media(max-width:760px) {
+ .nav { height:64px;padding-inline:15px; }
+ .nav nav { display:none; }
+ .hero { padding-top:62px;padding-bottom:52px; }
+ .hero:before { top:35px;width:100%;height:280px;opacity:.48; }
+ .hero h1 { font-size:clamp(43px,12vw,61px);letter-spacing:-2.7px; }
+ .hero .lede { font-size:14px; }
+ .section,.how { padding-top:55px;padding-bottom:55px; }
+ .download { margin:25px 14px 45px;padding:24px; }
+ .faq { padding-bottom:55px; }
+}
