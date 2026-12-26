@@ -1167,6 +1167,8 @@ function focusPipPaint() {
   const toggle = doc.getElementById('pip-toggle');
   if (toggle) toggle.textContent = S.focus.running ? 'Pause' : 'Resume';
   doc.documentElement.dataset.break = S.focus.onBreak ? '1' : '0';
+  const pipRoot = doc.getElementById('pip-root');
+  if (pipRoot) pipRoot.dataset.break = S.focus.onBreak ? '1' : '0';
 }
 function focusPipRender() {
   const win = S.focus.pipWin;
