@@ -128,10 +128,11 @@ jobs:
         run: |
           set -euo pipefail
           APK_SHA256="$(cat "$APK_NAME.sha256")"
+          APK_SIZE="$(stat -c '%s' "$APK_NAME")"
           DOWNLOAD_URL="https://github.com/$REPOSITORY/releases/download/$RELEASE_TAG/$APK_NAME"
           git fetch origin main
           git switch -C main origin/main
-          export APK_SHA256 DOWNLOAD_URL
+          export APK_SHA256 APK_SIZE DOWNLOAD_URL
           python3 - <<'PY'
           import json, os
           from pathlib import Path
