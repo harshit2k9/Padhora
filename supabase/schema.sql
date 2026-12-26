@@ -178,6 +178,9 @@ create table if not exists public.timetable (
 alter table public.timetable alter column section_id drop not null;
 -- One-off study blocks (non-repeating) were added later.
 alter table public.timetable add column if not exists is_repeating boolean not null default true;
+-- Repeating slots start on a date and can stop on an end date.
+alter table public.timetable add column if not exists start_date date;
+alter table public.timetable add column if not exists end_date date;
 
 alter table public.timetable enable row level security;
 

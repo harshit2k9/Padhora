@@ -51,6 +51,11 @@ app.*.map.json
 android/app/google-services.json
 supabase/functions/.env
 supabase/functions/.env.local
+android/key.properties
+android/app/*.jks
+android/app/*.keystore
+*.jks
+*.keystore
 
 # Local credentials — never commit
 .env
@@ -59,3 +64,8 @@ supabase/functions/.env.local
 android/app/google-services.json
 supabase/functions/.env
 supabase/functions/.env.local
+android/key.properties
+android/app/*.jks
+android/app/*.keystore
+*.jks
+*.keystore

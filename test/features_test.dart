@@ -37,7 +37,7 @@ void main() {
 
     expect(ics.startsWith('BEGIN:VCALENDAR\r\n'), isTrue);
     expect(ics.trimRight().endsWith('END:VCALENDAR'), isTrue);
-    expect(ics, contains('RRULE:FREQ=WEEKLY;BYDAY=MO'));
+    expect(ics, contains('RRULE:FREQ=DAILY'));
     expect(ics, contains('DTSTART:'));
     expect(ics, contains('SUMMARY:DBMS · Normalisation\\, keys'));
     expect(ics, contains('LOCATION:Library'));

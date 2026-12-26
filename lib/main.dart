@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_state.dart';
+import 'app_version.dart';
 import 'screens/auth_screen.dart';
 import 'screens/doubts_screen.dart';
 import 'screens/groups_screen.dart';
@@ -13,6 +15,7 @@ import 'screens/home_shell.dart';
 import 'screens/notifications_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/alarms.dart';
+import 'services/app_update.dart';
 import 'services/home_widget_sync.dart';
 import 'services/push.dart';
 import 'supabase_config.dart';
@@ -74,7 +77,167 @@ class HiveApp extends StatelessWidget {
         navigatorKey: appNavigatorKey,
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
-        home: const _RootGate(),
+        home: const UpdateGate(child: _RootGate()),
+      ),
+    );
+  }
+}
+
+/// Blocks old app builds as soon as the website publishes a newer
+/// `version.json` with a higher `minVersionCode`. When offline, the app opens.
+class UpdateGate extends StatefulWidget {
+  const UpdateGate({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<UpdateGate> createState() => _UpdateGateState();
+}
+
+class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
+  AppUpdateInfo? _info;
+  bool _checking = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _check() async {
+    final info = await fetchUpdateInfo();
+    if (!mounted) return;
+    setState(() {
+      _info = info;
+      _checking = false;
+    });
+  }
+
+  Future<void> _openDownload() async {
+    final url = _info?.downloadUrl ?? kDownloadPageUrl;
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _info;
+    if (info != null && info.updateRequired) {
+      return _ForceUpdateScreen(
+        info: info,
+        onUpdate: _openDownload,
+        onRetry: _check,
+      );
+    }
+    if (_checking) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
+      );
+    }
+    return widget.child;
+  }
+}
+
+class _ForceUpdateScreen extends StatelessWidget {
+  const _ForceUpdateScreen({
+    required this.info,
+    required this.onUpdate,
+    required this.onRetry,
+  });
+
+  final AppUpdateInfo info;
+  final VoidCallback onUpdate;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: Hive.backdrop),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 84,
+                    height: 84,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Hive.primary.withValues(alpha: 0.4),
+                          blurRadius: 36,
+                          offset: const Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                    child: Image.asset('assets/branding/logo.png', fit: BoxFit.cover),
+                  ),
+                  const SizedBox(height: 26),
+                  const Text(
+                    'Update Padhora to continue',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.5),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    info.message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Hive.muted, fontSize: 13.5, height: 1.55),
+                  ),
+                  const SizedBox(height: 18),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: Hive.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Hive.line),
+                    ),
+                    child: Text(
+                      'Installed: v$kAppVersionName ($kAppVersionCode)  ·  Latest: v${info.latestVersionName} (${info.latestVersionCode})',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Hive.muted, fontSize: 11.5),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  ElevatedButton.icon(
+                    onPressed: onUpdate,
+                    icon: const Icon(Icons.download_rounded),
+                    label: const Text('Download update'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed: onRetry,
+                    child: const Text('I updated · check again'),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Old versions stop working after a new release. Your data stays safe.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

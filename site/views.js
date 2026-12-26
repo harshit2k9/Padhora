@@ -1218,21 +1218,27 @@ function openDoubtModal() {
 
 function openCreateGroupModal() {
   openModal(`<h3>Create a group</h3>
+    <p class="muted small" style="margin-bottom:10px">Standard name: <b>Section(MCE-2) - College (DTU) - Grad Year ('30)</b></p>
     <form id="create-group-form">
-      <label class="field"><span>Group name</span><input name="name" required placeholder="e.g. CSE 3B"></label>
-      <div class="row" style="gap:10px">
-        <label class="field grow"><span>Branch</span><input name="branch" placeholder="CSE"></label>
-        <label class="field" style="width:110px"><span>Year</span><input name="year" type="number" value="3" min="1" max="6"></label>
-      </div>
+      <label class="field"><span>Section</span><input name="section" required placeholder="e.g. MCE-2"></label>
+      <label class="field"><span>College</span><input name="college" required placeholder="e.g. DTU"></label>
+      <label class="field"><span>Grad year</span><input name="gradYear" required maxlength="4" placeholder="e.g. 30 for '30"></label>
       <label class="field"><span>Description (optional)</span><input name="description"></label>
-      <div class="modal-actions"><button class="btn grow" type="submit">Create group</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
+      <div class="modal-actions"><button class="btn grow" type="submit">Create section</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
     </form>`);
   $('#create-group-form').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const section = (f.get('section') || '').trim().replace(/^section\s*/i, '');
+    const college = (f.get('college') || '').trim().replace(/^college\s*/i, '');
+    let grad = (f.get('gradYear') || '').trim().replace(/[^0-9]/g, '');
+    if (grad.length === 4) grad = grad.slice(2);
+    if (!section || !college || grad.length < 2) { toast('Enter section, college and grad year.'); return; }
+    const fullYear = 2000 + asInt(grad);
+    const year = Math.max(1, Math.min(5, 4 - (fullYear - new Date().getFullYear())));
     createGroup({
-      name: f.get('name').trim(), branch: (f.get('branch') || '').trim(),
-      year: asInt(f.get('year')) || 1, description: (f.get('description') || '').trim(),
+      name: `Section(${section}) - College (${college}) - Grad Year ('${grad})`,
+      branch: college, year, description: (f.get('description') || '').trim(),
     });
   };
 }

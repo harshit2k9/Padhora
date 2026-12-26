@@ -42,6 +42,13 @@ class HiveCard extends StatelessWidget {
         color: color ?? Hive.surface,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: borderColor ?? Hive.line),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
       child: child,
     );
@@ -236,13 +243,22 @@ class SectionLabel extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12, top: 6),
       child: Row(
         children: [
+          Container(
+            width: 3,
+            height: 13,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: Hive.primary,
+              borderRadius: BorderRadius.circular(99),
+            ),
+          ),
           Expanded(
             child: Text(
               text.toUpperCase(),
               style: const TextStyle(
                 color: Hive.muted,
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w800,
                 letterSpacing: 1.1,
               ),
             ),

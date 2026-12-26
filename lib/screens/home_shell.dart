@@ -32,35 +32,49 @@ class _HomeShellState extends State<HomeShell> {
     ];
 
     return Scaffold(
-      body: IndexedStack(index: _index, children: tabs),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: Hive.bg2,
-          border: Border(top: BorderSide(color: Hive.line)),
-        ),
-        child: SafeArea(
-          top: false,
+      extendBody: true,
+      body: DecoratedBox(
+        decoration: const BoxDecoration(gradient: Hive.backdrop),
+        child: IndexedStack(index: _index, children: tabs),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          decoration: BoxDecoration(
+            color: Hive.bg2.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Hive.line),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.35),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
           child: SizedBox(
-            height: 62,
+            height: 58,
             child: Row(
               children: [
                 _NavItem(
                   icon: Icons.today_outlined,
-                  activeIcon: Icons.today,
+                  activeIcon: Icons.today_rounded,
                   label: 'Today',
                   active: _index == 0,
                   onTap: () => setState(() => _index = 0),
                 ),
                 _NavItem(
                   icon: Icons.calendar_month_outlined,
-                  activeIcon: Icons.calendar_month,
-                  label: 'Schedule',
+                  activeIcon: Icons.calendar_month_rounded,
+                  label: 'Plan',
                   active: _index == 1,
                   onTap: () => setState(() => _index = 1),
                 ),
                 _NavItem(
                   icon: Icons.forum_outlined,
-                  activeIcon: Icons.forum,
+                  activeIcon: Icons.forum_rounded,
                   label: 'Section',
                   active: _index == 2,
                   onTap: () => setState(() => _index = 2),
@@ -75,14 +89,14 @@ class _HomeShellState extends State<HomeShell> {
                 ),
                 _NavItem(
                   icon: Icons.leaderboard_outlined,
-                  activeIcon: Icons.leaderboard,
+                  activeIcon: Icons.leaderboard_rounded,
                   label: 'Rank',
                   active: _index == 4,
                   onTap: () => setState(() => _index = 4),
                 ),
                 _NavItem(
-                  icon: Icons.person_outline,
-                  activeIcon: Icons.person,
+                  icon: Icons.person_outline_rounded,
+                  activeIcon: Icons.person_rounded,
                   label: 'More',
                   active: _index == 5,
                   onTap: () => setState(() => _index = 5),
@@ -120,55 +134,68 @@ class _NavItem extends StatelessWidget {
     return Expanded(
       child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
         splashColor: Colors.transparent,
         highlightColor: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: Icon(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: active ? Hive.primary.withValues(alpha: 0.14) : Colors.transparent,
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(
+              color: active
+                  ? Hive.primary.withValues(alpha: 0.35)
+                  : Colors.transparent,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
                     active ? activeIcon : icon,
-                    key: ValueKey(active),
                     color: color,
-                    size: 23,
+                    size: active ? 22 : 21,
                   ),
-                ),
-                if (badge != null && badge! > 0)
-                  Positioned(
-                    right: -6,
-                    top: -3,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: Hive.pink,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        badge! > 9 ? '9+' : '$badge',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
+                  if (badge != null && badge! > 0)
+                    Positioned(
+                      right: -7,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: Hive.pink,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          badge! > 9 ? '9+' : '$badge',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: color,
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

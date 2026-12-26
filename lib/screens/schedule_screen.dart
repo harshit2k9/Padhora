@@ -30,18 +30,18 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     final monday = startOfWeek(now).add(Duration(days: 7 * _weekOffset));
     final selectedDate = monday.add(Duration(days: _day - 1));
     final isFuture = selectedDate.isAfter(today);
-    final dayEntries = state.entriesFor(_day);
+    final dayEntries = state.entriesForDate(selectedDate);
     final shared = dayEntries.where((e) => e.isShared).length;
     final personal = dayEntries.length - shared;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openAddSheet(context),
+        onPressed: () => _openAddSheet(context, selectedDate),
         backgroundColor: Hive.primary,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Add slot'),
+        label: const Text('Plan slot'),
         extendedPadding: const EdgeInsets.symmetric(horizontal: 18),
       ),
       body: SafeArea(
@@ -56,7 +56,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Timetable',
+                        'Study plan',
                         style: TextStyle(
                           fontSize: 24,
                           fontWeight: FontWeight.w800,
@@ -68,13 +68,42 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                         state.groupScopeLabel,
                         style: const TextStyle(color: Hive.muted, fontSize: 12.5),
                       ),
+                      const SizedBox(height: 5),
+                      const Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.wb_sunny_outlined, size: 11, color: Hive.mint),
+                              SizedBox(width: 4),
+                              Text(
+                                'Study blocks run daily',
+                                style: TextStyle(color: Hive.mint, fontSize: 10.5, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.repeat_rounded, size: 11, color: Hive.blue),
+                              SizedBox(width: 4),
+                              Text(
+                                'classes repeat weekly',
+                                style: TextStyle(color: Hive.blue, fontSize: 10.5, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
                 Pill(
-                  label: '${state.visibleEntries.length} slots / week',
+                  label: '${dayEntries.length} today',
                   color: Hive.primary,
-                  icon: Icons.calendar_view_week,
+                  icon: Icons.menu_book_rounded,
                 ),
               ],
             ),
@@ -96,11 +125,15 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               monday: monday,
               selected: _day,
               todayWeekday: _weekOffset == 0 ? now.weekday : 0,
-              countFor: (day) => state.entriesFor(day).length,
-              doneFor: (day) => state
-                  .entriesFor(day)
-                  .where((e) => state.isCompleted(e, monday.add(Duration(days: day - 1))))
-                  .length,
+              countFor: (day) =>
+                  state.entriesForDate(monday.add(Duration(days: day - 1))).length,
+              doneFor: (day) {
+                final date = monday.add(Duration(days: day - 1));
+                return state
+                    .entriesForDate(date)
+                    .where((e) => state.isCompleted(e, date))
+                    .length;
+              },
               onSelect: (day) => setState(() => _day = day),
             ),
             const SizedBox(height: 20),
@@ -125,10 +158,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 icon: Icons.event_note_outlined,
                 title: 'Nothing planned for ${weekdayFull[_day - 1]}',
                 message:
-                    'Add a class or a study block. The alarm is created for you automatically.',
+                    'Add a daily study block with a topic, or a weekly class. The alarm is created for you automatically.',
                 action: ElevatedButton(
-                  onPressed: () => _openAddSheet(context),
-                  child: const Text('Add a slot'),
+                  onPressed: () => _openAddSheet(context, selectedDate),
+                  child: const Text('Plan a slot'),
                 ),
               )
             else
@@ -140,10 +173,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   onToggle: () => _toggle(context, entry, selectedDate, isFuture),
                   onEdit: entry.ownerId == state.me?.id ||
                           (entry.isShared && state.isAdminOf(entry.sectionId))
-                      ? () => _openEditSheet(context, entry)
+                      ? () => _openEditSheet(context, entry, selectedDate)
                       : null,
                   onFocus: () => _startFocus(context, entry),
-                  onDelete: () => _confirmDelete(context, entry),
+                  onDelete: () => _confirmDelete(context, entry, selectedDate),
                 ),
               ),
             if (state.isAdminOf(state.section?.id)) ...[
@@ -180,15 +213,26 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
-  Future<void> _openAddSheet(BuildContext context) async {
-    await showHiveSheet(context, AddEntrySheet(initialWeekday: _day));
+  Future<void> _openAddSheet(BuildContext context, DateTime date) async {
+    await showHiveSheet(
+      context,
+      AddEntrySheet(initialDate: date, occurrenceDate: date),
+    );
     if (mounted) setState(() {});
   }
 
-  Future<void> _openEditSheet(BuildContext context, TimetableEntry entry) async {
+  Future<void> _openEditSheet(
+    BuildContext context,
+    TimetableEntry entry,
+    DateTime date,
+  ) async {
     await showHiveSheet(
       context,
-      AddEntrySheet(initialWeekday: entry.weekday, entry: entry),
+      AddEntrySheet(
+        initialDate: date,
+        entry: entry,
+        occurrenceDate: date,
+      ),
     );
     if (mounted) setState(() {});
   }
@@ -231,7 +275,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context, TimetableEntry entry) async {
+  Future<void> _confirmDelete(
+    BuildContext context,
+    TimetableEntry entry,
+    DateTime date,
+  ) async {
     final state = HiveScope.of(context);
     final mine = entry.ownerId == state.me?.id;
     final canDelete = mine || state.isAdminOf(entry.sectionId);
@@ -239,29 +287,48 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       showToast(context, 'Only the creator or a section admin can remove this.', isError: true);
       return;
     }
-    final confirmed = await showDialog<bool>(
+    final series = entry.isStudy || entry.isRepeating;
+    final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Hive.surfaceHi,
-        title: const Text('Remove slot?'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(entry.isStudy ? 'Remove study block?' : 'Remove class?'),
         content: Text(
-          '${entry.subject} · ${weekdayFull[entry.weekday - 1]} ${fmtMinutes(entry.startMin)}'
-          '${entry.isShared ? '\n\nThis is a section slot — it will disappear for everyone.' : ''}',
+          '${entry.subject} · ${fmtMinutes(entry.startMin)}${entry.topic.isEmpty ? '' : ' · ${entry.topic}'}\n\n'
+          '${series ? (entry.isStudy ? 'This study block runs every day. Remove only ${DateFormat('EEE, d MMM').format(date)} or every day?' : 'This class repeats. Remove only ${DateFormat('EEE, d MMM').format(date)} or the whole series?') : 'This one-off slot will be removed.'}'
+          '${entry.isShared ? '\n\nShared section slots disappear for everyone.' : ''}',
+          style: const TextStyle(height: 1.5, fontSize: 13),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove', style: TextStyle(color: Hive.danger)),
+            onPressed: () => Navigator.pop(context, 'cancel'),
+            child: const Text('Keep'),
+          ),
+          if (series)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'day'),
+              child: const Text('This day only'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'all'),
+            child: Text(
+              series ? 'All days' : 'Remove',
+              style: const TextStyle(color: Hive.danger),
+            ),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (choice == null || choice == 'cancel') return;
     try {
-      await state.deleteEntry(entry.id);
+      if (choice == 'day') {
+        await state.deleteEntryOccurrence(entry, date);
+      } else {
+        await state.deleteEntry(entry.id);
+      }
       if (!context.mounted) return;
-      showToast(context, 'Slot removed');
+      showToast(context, choice == 'day' ? 'Removed for this day only' : 'Slot removed');
     } catch (_) {
       if (!context.mounted) return;
       showToast(context, 'Could not remove this slot.', isError: true);
@@ -487,7 +554,7 @@ class _WeekOverview extends StatelessWidget {
           ),
           for (var day = 1; day <= 7; day++)
             Builder(builder: (context) {
-              final entries = state.entriesFor(day) as List<TimetableEntry>;
+              final entries = state.entriesForDate(dateFor(day)) as List<TimetableEntry>;
               final date = dateFor(day);
               final isSelected = day == selectedDay;
               final isToday = day == todayWeekday;

@@ -157,8 +157,9 @@ class _ScreenTimeScreenState extends State<ScreenTimeScreen>
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'Android keeps per-app screen time behind a special permission. '
-                  'Padhora only reads how many minutes each app was open today.',
+                  'Android keeps per-app screen time behind Usage access. '
+                  'Padhora only reads how many minutes each app was open today. '
+                  'No accessibility access is needed.',
                   style: TextStyle(color: Hive.muted, fontSize: 12, height: 1.5),
                 ),
                 const SizedBox(height: 16),
@@ -292,7 +293,7 @@ class _ScreenTimeScreenState extends State<ScreenTimeScreen>
                   allowed.isEmpty
                       ? 'Tap any app below to allow it during focus.'
                       : '${allowed.length} app${allowed.length == 1 ? '' : 's'} allowed. '
-                          'Other apps close while a focus session runs.',
+                          'Other apps trigger a focus reminder.',
                   style: const TextStyle(fontSize: 12, height: 1.4),
                 ),
               ),
@@ -332,7 +333,7 @@ class _ScreenTimeScreenState extends State<ScreenTimeScreen>
         const SizedBox(height: 16),
         const Text(
           'Tap an app to allow or stop allowing it during focus. Focus mode '
-          'closes the apps that are not allowed.',
+          'sends a reminder when you open an app that is not allowed.',
           textAlign: TextAlign.center,
           style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.5),
         ),

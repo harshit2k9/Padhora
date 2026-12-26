@@ -1,20 +1,20 @@
 :root {
-  --bg: #0b0b14;
-  --bg2: #0f0f1c;
-  --surface: #161626;
-  --surface-hi: #1e1e33;
-  --primary: #7c5cff;
-  --primary-soft: #2a2350;
-  --mint: #22c1a6;
-  --orange: #ff8a4c;
-  --pink: #ff5d8f;
-  --blue: #4c9aff;
-  --gold: #f5c451;
-  --text: #f5f4ff;
-  --muted: #9c9bb8;
-  --line: #2a2a42;
+  --bg: #080d17;
+  --bg2: #0d1524;
+  --surface: #121d30;
+  --surface-hi: #1a2942;
+  --primary: #4c8dff;
+  --primary-soft: #182b4a;
+  --mint: #2bd4a4;
+  --orange: #f2a93b;
+  --pink: #f06a8a;
+  --blue: #6bb3ff;
+  --gold: #f6c453;
+  --text: #f6f2e9;
+  --muted: #93a3bd;
+  --line: #22324b;
   --danger: #ff6b6b;
-  --grad: linear-gradient(135deg, #7c5cff, #4c3ba8);
+  --grad: linear-gradient(135deg, #4c8dff, #1b3c7f);
   --radius: 18px;
 }
 

@@ -69,6 +69,21 @@ DateTime nextOccurrence(int weekday, int startMin, {DateTime? from}) {
 String dayKey(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+/// Standard group name: `Section(MCE-2) - College (DTU) - Grad Year ('30)`.
+String standardGroupName({
+  required String section,
+  required String college,
+  required String gradYear,
+}) {
+  var year = gradYear.trim().replaceAll(RegExp(r"^['’]"), '');
+  if (year.length == 4) year = year.substring(2);
+  final cleanSection = section.trim().replaceAll(RegExp(r'^section\s*', caseSensitive: false), '');
+  final cleanCollege = college.trim().replaceAll(RegExp(r'^college\s*', caseSensitive: false), '');
+  return "Section($cleanSection) - College ($cleanCollege) - Grad Year ('$year)";
+}
+
 /// Monday 00:00 of the week that contains [from] (defaults to now).
 DateTime startOfWeek([DateTime? from]) {
   final d = from ?? DateTime.now();
@@ -209,8 +224,12 @@ class TimetableEntry {
   final String kind; // 'class' | 'study'
   final String room;
   final bool isShared;
-  /// Study blocks can be one-off instead of repeating every week.
+  /// Only classes repeat weekly. Study blocks run daily from [startDate].
   final bool isRepeating;
+  /// First day the slot appears. Null means no start limit (older rows).
+  final DateTime? startDate;
+  /// Last day the slot appears. Null means it keeps going.
+  final DateTime? endDate;
 
   const TimetableEntry({
     required this.id,
@@ -225,12 +244,61 @@ class TimetableEntry {
     required this.room,
     required this.isShared,
     this.isRepeating = true,
+    this.startDate,
+    this.endDate,
   });
 
   bool get isStudy => kind == 'study';
 
   /// Class reminders land 30 minutes before the slot, study alarms on time.
   int get reminderMinutesBefore => isStudy ? 0 : 30;
+
+  /// True when this slot is shown on [date].
+  ///
+  /// Study blocks run every day from [startDate]. A repeating class runs on
+  /// its weekday from [startDate] until [endDate]. A one-off class runs only
+  /// on its [startDate].
+  bool occursOn(DateTime date) {
+    final day = dateOnly(date);
+    final start = startDate == null ? null : dateOnly(startDate!);
+    final end = endDate == null ? null : dateOnly(endDate!);
+    if (start != null && day.isBefore(start)) return false;
+    if (end != null && day.isAfter(end)) return false;
+    if (isStudy) return true;
+    if (!isRepeating) {
+      return start == null ? day.weekday == weekday : day.isAtSameMomentAs(start);
+    }
+    return day.weekday == weekday;
+  }
+
+  TimetableEntry copyWith({
+    String? subject,
+    String? topic,
+    int? weekday,
+    int? startMin,
+    int? endMin,
+    String? kind,
+    String? room,
+    bool? isRepeating,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) =>
+      TimetableEntry(
+        id: id,
+        ownerId: ownerId,
+        sectionId: sectionId,
+        subject: subject ?? this.subject,
+        topic: topic ?? this.topic,
+        weekday: weekday ?? this.weekday,
+        startMin: startMin ?? this.startMin,
+        endMin: endMin ?? this.endMin,
+        kind: kind ?? this.kind,
+        room: room ?? this.room,
+        isShared: isShared,
+        isRepeating: isRepeating ?? this.isRepeating,
+        startDate: startDate ?? this.startDate,
+        endDate: endDate ?? this.endDate,
+      );
 
   factory TimetableEntry.fromMap(Map<String, dynamic> m) => TimetableEntry(
         id: asString(m['id']),
@@ -245,6 +313,8 @@ class TimetableEntry {
         room: asString(m['room']),
         isShared: asBool(m['is_shared']),
         isRepeating: asBool(m['is_repeating'], true),
+        startDate: asDate(m['start_date']),
+        endDate: asDate(m['end_date']),
       );
 }
 

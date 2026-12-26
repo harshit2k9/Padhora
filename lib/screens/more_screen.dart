@@ -39,8 +39,13 @@ class MoreScreen extends StatelessWidget {
           padding: kPage,
           children: [
             const Text(
-              'You',
+              'Study profile',
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.6),
+            ),
+            const SizedBox(height: 3),
+            const Text(
+              'Your progress, tools and section',
+              style: TextStyle(color: Hive.muted, fontSize: 12.5),
             ),
             const SizedBox(height: 16),
             HiveCard(
@@ -244,7 +249,7 @@ class MoreScreen extends StatelessWidget {
               icon: Icons.timer_outlined,
               color: Hive.primary,
               title: 'Pomodoro focus timer',
-              subtitle: 'Focus blocks with breaks, music and app blocking',
+              subtitle: 'Focus blocks with breaks, music and a distraction guard',
               onTap: () => _push(context, const FocusTimerScreen()),
             ),
             _MenuTile(

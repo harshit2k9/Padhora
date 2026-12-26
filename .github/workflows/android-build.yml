@@ -79,6 +79,17 @@ jobs:
       - name: Run unit tests
         run: flutter test
 
+      - name: Set up release signing (optional)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/padhora-release.jks
+          cat > android/key.properties <<EOF
+          storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storeFile=padhora-release.jks
+          EOF
+
       - name: Build release APK
         run: flutter build apk --release
 

@@ -12,8 +12,9 @@ class IcsEvent {
   final String location;
   final DateTime start;
   final DateTime end;
-  /// Weekly recurrence, e.g. "BYDAY=MO". Empty for one-off events.
-  final String byDay;
+  /// Full RRULE value, e.g. "FREQ=WEEKLY;BYDAY=MO" or "FREQ=DAILY".
+  /// Empty for one-off events.
+  final String rrule;
 
   const IcsEvent({
     required this.uid,
@@ -22,7 +23,7 @@ class IcsEvent {
     required this.location,
     required this.start,
     required this.end,
-    this.byDay = '',
+    this.rrule = '',
   });
 }
 
@@ -63,20 +64,27 @@ String buildIcs({
   final events = <IcsEvent>[];
 
   for (final e in entries) {
-    // DTSTART must be the next occurrence of that weekday.
+    // DTSTART is the start date when set, otherwise the weekday this week.
     final dayOffset = e.weekday - 1;
-    final day = weekStart.add(Duration(days: dayOffset));
+    final day = e.startDate == null
+        ? weekStart.add(Duration(days: dayOffset))
+        : dateOnly(e.startDate!);
     final start = DateTime(day.year, day.month, day.day, e.startMin ~/ 60, e.startMin % 60);
     final end = DateTime(day.year, day.month, day.day, e.endMin ~/ 60, e.endMin % 60);
     const days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+    final rule = e.isStudy
+        ? 'FREQ=DAILY'
+        : e.isRepeating
+            ? 'FREQ=WEEKLY;BYDAY=${days[(e.weekday - 1).clamp(0, 6)]}'
+            : '';
     events.add(IcsEvent(
       uid: 'slot-${e.id}@padhora',
       title: '${e.subject}${e.topic.isEmpty ? '' : ' · ${e.topic}'}',
-      description: '${e.isStudy ? 'Study block' : 'Class'} planned in Padhora',
+      description: '${e.isStudy ? 'Daily study block' : 'Class'} planned in Padhora',
       location: e.room,
       start: start,
       end: end,
-      byDay: days[(e.weekday - 1).clamp(0, 6)],
+      rrule: rule,
     ));
   }
 
@@ -109,7 +117,7 @@ String buildIcs({
         'SUMMARY:${_escape(event.title)}',
         if (event.description.isNotEmpty) 'DESCRIPTION:${_escape(event.description)}',
         if (event.location.isNotEmpty) 'LOCATION:${_escape(event.location)}',
-        if (event.byDay.isNotEmpty) 'RRULE:FREQ=WEEKLY;BYDAY=${event.byDay}',
+        if (event.rrule.isNotEmpty) 'RRULE:${event.rrule}',
         'END:VEVENT',
       ];
       return body;

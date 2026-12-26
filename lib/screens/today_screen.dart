@@ -4,6 +4,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/entry_tile.dart';
+import 'add_entry_sheet.dart';
 import 'attendance_screen.dart';
 import 'exams_screen.dart';
 import 'focus_timer_screen.dart';
@@ -42,18 +43,56 @@ class TodayScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          state.greeting,
-                          style: const TextStyle(color: Hive.muted, fontSize: 13),
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Hive.mint.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: Hive.mint.withValues(alpha: 0.3)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.menu_book_rounded, size: 11, color: Hive.mint),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'STUDY DESK',
+                                    style: TextStyle(
+                                      color: Hive.mint,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.1,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                state.greeting,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Hive.muted, fontSize: 12.5),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 6),
                         Text(
                           me.name.split(' ').first,
                           style: const TextStyle(
-                            fontSize: 24,
+                            fontSize: 26,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: -0.6,
+                            letterSpacing: -0.7,
                           ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${weekdayFull[DateTime.now().weekday - 1]} · ${entries.length} slot${entries.length == 1 ? '' : 's'} planned',
+                          style: const TextStyle(color: Hive.muted, fontSize: 11.5),
                         ),
                       ],
                     ),
@@ -156,7 +195,12 @@ class TodayScreen extends StatelessWidget {
                     isNow: entry.startMin <= nowMin && entry.endMin > nowMin,
                     onToggle: () => _toggle(context, state, entry),
                     onFocus: () => _startFocus(context, entry),
-                    onDelete: entry.ownerId == me.id
+                    onEdit: entry.ownerId == me.id ||
+                            (entry.isShared && state.isAdminOf(entry.sectionId))
+                        ? () => _edit(context, entry)
+                        : null,
+                    onDelete: entry.ownerId == me.id ||
+                            (entry.isShared && state.isAdminOf(entry.sectionId))
                         ? () => _delete(context, state, entry)
                         : null,
                   );
@@ -224,27 +268,60 @@ class TodayScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _edit(BuildContext context, TimetableEntry entry) async {
+    await showHiveSheet(
+      context,
+      AddEntrySheet(
+        initialDate: DateTime.now(),
+        entry: entry,
+        occurrenceDate: DateTime.now(),
+      ),
+    );
+  }
+
   Future<void> _delete(BuildContext context, dynamic state, TimetableEntry entry) async {
-    final confirmed = await showDialog<bool>(
+    final series = entry.isStudy || entry.isRepeating;
+    final today = DateTime.now();
+    final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Hive.surfaceHi,
-        title: const Text('Remove this slot?'),
-        content: Text('${entry.subject} · ${weekdayFull[entry.weekday - 1]}'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(entry.isStudy ? 'Remove study block?' : 'Remove class?'),
+        content: Text(
+          '${entry.subject} · ${fmtMinutes(entry.startMin)}'
+          '${entry.topic.isEmpty ? '' : ' · ${entry.topic}'}\n\n'
+          '${series ? (entry.isStudy ? 'Remove it only today or stop the daily block completely?' : 'Remove it only today or the whole weekly series?') : 'Remove this one-off slot?'}',
+          style: const TextStyle(height: 1.5, fontSize: 13),
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context, 'cancel'),
             child: const Text('Keep'),
           ),
+          if (series)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'day'),
+              child: const Text('Today only'),
+            ),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove', style: TextStyle(color: Hive.danger)),
+            onPressed: () => Navigator.pop(context, 'all'),
+            child: Text(
+              series ? 'All days' : 'Remove',
+              style: const TextStyle(color: Hive.danger),
+            ),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
+    if (choice == null || choice == 'cancel') return;
+    if (choice == 'day') {
+      await state.deleteEntryOccurrence(entry, today);
+    } else {
       await state.deleteEntry(entry.id);
+    }
+    if (context.mounted) {
+      showToast(context, choice == 'day' ? 'Removed for today only' : 'Slot removed');
     }
   }
 
@@ -406,11 +483,12 @@ class _PointsCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF6E4CFF), Color(0xFF3C2A91)],
+          colors: [Color(0xFF3F7EF2), Color(0xFF1B3C7F)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Hive.blue.withValues(alpha: 0.35)),
         boxShadow: [
           BoxShadow(
             color: Hive.primary.withValues(alpha: 0.32),
@@ -427,7 +505,7 @@ class _PointsCard extends StatelessWidget {
               const Icon(Icons.bolt_rounded, color: Colors.white70, size: 17),
               const SizedBox(width: 6),
               Text(
-                'LEVEL $level',
+                'STUDY LEVEL $level',
                 style: const TextStyle(
                   color: Colors.white70,
                   fontSize: 11,
@@ -509,7 +587,7 @@ class _PointsCard extends StatelessWidget {
               value: progress,
               minHeight: 6,
               backgroundColor: Colors.white.withValues(alpha: 0.18),
-              valueColor: const AlwaysStoppedAnimation(Color(0xFFB9F5E7)),
+              valueColor: const AlwaysStoppedAnimation(Color(0xFF7FF0D4)),
             ),
           ),
           const SizedBox(height: 8),
