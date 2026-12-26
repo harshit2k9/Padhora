@@ -7,7 +7,8 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const ANDROID_URL = 'https://drive.google.com/file/d/1GOQBAC1OvKoWkdgTWp19ZrOVckiF5Q64/view?usp=drive_link';
+const ANDROID_MANIFEST_URL = '/version.json';
+let ANDROID_RELEASE = null;
 
 const S = {
   session: null,
@@ -160,6 +161,9 @@ function errorText(error) {
 
 /* ---------------------------------------------------------------- auth */
 async function boot() {
+  // Release metadata is served by the same Cloudflare site as the web app.
+  // Do not block sign-in while the optional release check runs.
+  loadAndroidRelease();
   sb.auth.onAuthStateChange((event, session) => {
     const wasIn = Boolean(S.session);
     S.session = session;
@@ -1375,14 +1379,45 @@ function renderAuth() {
   };
 }
 
+function androidReleaseUrl() {
+  const raw = ANDROID_RELEASE && ANDROID_RELEASE.downloadUrl;
+  if (!raw) return 'https://github.com/harshit2k9/Padhora/releases';
+  try {
+    const url = new URL(raw, location.origin);
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com') return 'https://github.com/harshit2k9/Padhora/releases';
+    return url.href;
+  } catch (_) {
+    return 'https://github.com/harshit2k9/Padhora/releases';
+  }
+}
+
+async function loadAndroidRelease() {
+  try {
+    const response = await fetch(ANDROID_MANIFEST_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data || typeof data !== 'object') return;
+    ANDROID_RELEASE = data;
+    const link = document.getElementById('android-apk-download');
+    const version = document.getElementById('android-apk-version');
+    const tag = document.getElementById('android-apk-tag');
+    if (link) link.href = androidReleaseUrl();
+    if (version) version.textContent = data.latestVersionName ? 'Latest version · v' + data.latestVersionName : 'Android release';
+    if (tag) tag.textContent = data.downloadUrl && /releases\\/download\\//.test(data.downloadUrl) ? 'Download APK' : 'View releases';
+  } catch (_) {
+    // The web app remains usable if release metadata is temporarily unavailable.
+  }
+}
+
 function downloadsHtml() {
+  const direct = Boolean(ANDROID_RELEASE && ANDROID_RELEASE.downloadUrl && /releases\\/download\\//.test(ANDROID_RELEASE.downloadUrl));
   return `<div class="downloads">
     <div class="dl-head"><h3>Get Padhora on your phone</h3><span class="muted small">Same account and data as the web app.</span></div>
     <div class="dl-grid">
-      <a class="dl" href="${ANDROID_URL}" target="_blank" rel="noopener">
+      <a class="dl" id="android-apk-download" href="${androidReleaseUrl()}" target="_blank" rel="noopener">
         <div class="logo">🤖</div>
-        <div><b>Android APK</b><span>Android 7.0 and above</span></div>
-        <span class="tag">Download</span>
+        <div><b>Android APK</b><span id="android-apk-version">${direct && ANDROID_RELEASE.latestVersionName ? 'Latest version · v' + esc(ANDROID_RELEASE.latestVersionName) : 'Official Padhora releases'}</span></div>
+        <span class="tag" id="android-apk-tag">${direct ? 'Download APK' : 'View releases'}</span>
       </a>
     </div>
   </div>`;
