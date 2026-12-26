@@ -291,6 +291,10 @@ Views.focus = () => {
         <button class="btn ghost" data-focus-reset>Reset</button>
         <button class="btn soft" data-focus-save>Save session</button>
       </div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap">
+        <button class="btn ghost small-btn" style="flex:1" data-focus-pip>${f.pipWin ? 'Floating timer open' : 'Float timer (picture-in-picture)'}</button>
+      </div>
+      <div class="tiny muted" style="margin-top:8px">The floating timer stays on top of other windows while you study. Needs Chrome or Edge on desktop.</div>
       ${entry ? `<button class="btn ghost small-btn" style="margin-top:10px" data-focus-clear>Clear slot link</button>` : ''}
     </div>
     <div class="section-title">Focus music</div>
@@ -328,8 +332,9 @@ Views.mount.focus = () => {
   });
   $$('[data-focus-start]').forEach((b) => b.onclick = () => {
     if (S.focus.running) { focusPause(); b.textContent = 'Start'; }
-    else { focusStart(); b.textContent = 'Pause'; }
+    else { focusStart(); focusPipOpen(); }
   });
+  $$('[data-focus-pip]').forEach((b) => b.onclick = () => { focusPipOpen(); });
   $$('[data-focus-reset]').forEach((b) => b.onclick = focusReset);
   $$('[data-focus-save]').forEach((b) => b.onclick = () => saveFocusSession());
   $$('[data-focus-clear]').forEach((b) => b.onclick = () => { S.focusEntryId = null; render(); });

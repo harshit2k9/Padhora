@@ -63,6 +63,7 @@ const S = {
     musicOn: true,
     musicTrack: 'calm',
     musicVolume: 0.85,
+    pipWin: null,
   },
   notifChannel: null,
   chatChannel: null,
@@ -171,8 +172,9 @@ async function boot() {
 
 function resetState() {
   if (S.focus.ticker) { clearInterval(S.focus.ticker); S.focus.ticker = null; }
+  focusPipClose();
   focusMusicStop();
-  S.focus = { focusMin: 25, breakMin: 5, secondsLeft: 25 * 60, running: false, onBreak: false, focusedSec: 0, ticker: null, musicOn: true, musicTrack: 'calm', musicVolume: 0.85 };
+  S.focus = { focusMin: 25, breakMin: 5, secondsLeft: 25 * 60, running: false, onBreak: false, focusedSec: 0, ticker: null, musicOn: true, musicTrack: 'calm', musicVolume: 0.85, pipWin: null };
   loadFocusPrefs();
   S.me = null; S.groups = []; S.active = null; S.entries = []; S.completions = [];
   S.exams = []; S.assignments = []; S.attendance = []; S.notifications = []; S.people = [];
@@ -1073,6 +1075,7 @@ function focusPause() {
 }
 function focusReset() {
   focusPause();
+  focusPipClose();
   S.focus.onBreak = false;
   S.focus.focusedSec = 0;
   S.focus.secondsLeft = S.focus.focusMin * 60;
@@ -1110,6 +1113,7 @@ function focusTick() {
   focusPaint();
 }
 function focusPaint() {
+  focusPipPaint();
   if (S.view !== 'focus') return;
   const clock = $('#focus-clock');
   if (clock) clock.textContent = fmtClock(S.focus.secondsLeft);
@@ -1132,12 +1136,96 @@ const saveFocusSession = guard(async () => {
     if (entry) subject = entry.subject;
   }
   focusPause();
+  focusPipClose();
   S.focus.focusedSec = 0;
   S.focus.onBreak = false;
   S.focus.secondsLeft = S.focus.focusMin * 60;
   S.focusEntryId = null;
   await logFocus(minutes, subject);
 });
+
+/* ------------------------------------------- focus timer picture-in-picture */
+function focusPipSupported() {
+  return typeof window !== 'undefined' && 'documentPictureInPicture' in window;
+}
+function focusPipPhase() {
+  return S.focus.onBreak ? 'Break' : (S.focus.running ? 'Focusing' : 'Paused');
+}
+function focusPipPaint() {
+  const win = S.focus.pipWin;
+  if (!win || win.closed) return;
+  const doc = win.document;
+  const clock = doc.getElementById('pip-clock');
+  if (clock) clock.textContent = fmtClock(S.focus.secondsLeft);
+  const total = (S.focus.onBreak ? S.focus.breakMin : S.focus.focusMin) * 60;
+  const bar = doc.getElementById('pip-bar');
+  if (bar && total > 0) {
+    bar.style.width = `${Math.max(0, Math.min(100, ((total - S.focus.secondsLeft) / total) * 100))}%`;
+  }
+  const phase = doc.getElementById('pip-phase');
+  if (phase) phase.textContent = focusPipPhase();
+  const toggle = doc.getElementById('pip-toggle');
+  if (toggle) toggle.textContent = S.focus.running ? 'Pause' : 'Resume';
+  doc.documentElement.dataset.break = S.focus.onBreak ? '1' : '0';
+}
+function focusPipRender() {
+  const win = S.focus.pipWin;
+  if (!win || win.closed) return;
+  const doc = win.document;
+  const entry = S.focusEntryId ? S.entries.find((e) => e.id === S.focusEntryId) : null;
+  const root = doc.getElementById('pip-root');
+  if (!root) return;
+  root.innerHTML = `
+    <div class="pip-subject">${esc(entry ? entry.subject : 'Focus timer')}</div>
+    <div class="pip-phase" id="pip-phase">${esc(focusPipPhase())}</div>
+    <div class="pip-clock" id="pip-clock">${fmtClock(S.focus.secondsLeft)}</div>
+    <div class="pip-bar"><i id="pip-bar"></i></div>
+    <button class="pip-btn" id="pip-toggle">${S.focus.running ? 'Pause' : 'Resume'}</button>`;
+  const toggle = doc.getElementById('pip-toggle');
+  if (toggle) toggle.onclick = () => {
+    if (S.focus.running) focusPause(); else focusStart();
+    focusPipPaint();
+  };
+  focusPipPaint();
+}
+async function focusPipOpen() {
+  if (!focusPipSupported()) {
+    toast('The floating timer needs Chrome or Edge on desktop.', true);
+    return;
+  }
+  if (S.focus.pipWin && !S.focus.pipWin.closed) return;
+  try {
+    const win = await window.documentPictureInPicture.requestWindow({ width: 280, height: 190 });
+    S.focus.pipWin = win;
+    const doc = win.document;
+    doc.title = 'Padhora focus timer';
+    const link = doc.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = new URL('styles.css', location.href).href;
+    doc.head.appendChild(link);
+    doc.body.style.margin = '0';
+    doc.body.style.fontFamily = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
+    doc.body.style.background = '#080d17';
+    doc.body.style.color = '#f4f7ff';
+    doc.body.innerHTML = `<div id="pip-root" class="pip-wrap"></div>`;
+    win.addEventListener('pagehide', () => {
+      if (S.focus.pipWin === win) S.focus.pipWin = null;
+      if (S.view === 'focus') render();
+    });
+    focusPipRender();
+    if (S.view === 'focus') render();
+  } catch (err) {
+    toast('Could not open the floating timer. Click a button on the page and try again.', true);
+  }
+}
+function focusPipClose() {
+  const win = S.focus && S.focus.pipWin;
+  if (win && !win.closed) win.close();
+  if (S.focus) S.focus.pipWin = null;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', focusPipClose);
+}
 
 loadFocusPrefs();
 
