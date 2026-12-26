@@ -1195,19 +1195,25 @@ async function focusPipOpen() {
   }
   if (S.focus.pipWin && !S.focus.pipWin.closed) return;
   try {
-    const win = await window.documentPictureInPicture.requestWindow({ width: 280, height: 190 });
+    const win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 250 });
     S.focus.pipWin = win;
     const doc = win.document;
-    doc.title = 'Padhora focus timer';
-    const link = doc.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = new URL('styles.css', location.href).href;
-    doc.head.appendChild(link);
+    doc.title = 'Padhora · Focus';
+    doc.documentElement.style.colorScheme = 'dark';
+    // Reuse the exact stylesheet loaded by the app. A relative "styles.css"
+    // incorrectly resolves to /app/styles.css on the /app/ route.
+    document.querySelectorAll('link[rel="stylesheet"]').forEach((source) => {
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = source.href;
+      doc.head.appendChild(link);
+    });
     doc.body.style.margin = '0';
+    doc.body.style.minHeight = '100vh';
     doc.body.style.fontFamily = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
     doc.body.style.background = '#080d17';
     doc.body.style.color = '#f4f7ff';
-    doc.body.innerHTML = `<div id="pip-root" class="pip-wrap"></div>`;
+    doc.body.innerHTML = `<main id="pip-root" class="pip-wrap"></main>`;
     win.addEventListener('pagehide', () => {
       if (S.focus.pipWin === win) S.focus.pipWin = null;
       if (S.view === 'focus') render();
