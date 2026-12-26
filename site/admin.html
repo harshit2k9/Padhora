@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#0b1020"><title>Owner Console — Padhora</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/landing.css?v=20261226-ui3"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+.admin-wrap{min-height:calc(100vh - 150px);display:grid;place-items:center;padding:55px 0}.admin-card{width:min(650px,100%);padding:clamp(24px,5vw,42px);border:1px solid #ffffff1c;border-radius:22px;background:linear-gradient(145deg,#172a45,#101b2d);box-shadow:0 24px 70px #0005}.admin-card h1{font:800 clamp(30px,5vw,42px)/1.15 Manrope,sans-serif;letter-spacing:-1.5px;margin:10px 0}.admin-card p{color:#9aabc3;line-height:1.7}.admin-label{display:block;margin:18px 0 7px;color:#c7d4e8;font-size:12px;font-weight:700}.admin-input{width:100%;padding:13px 14px;border:1px solid #ffffff24;border-radius:11px;background:#0b1424;color:#f3f6ff;font:14px 'DM Sans',sans-serif;outline:none}.admin-input:focus{border-color:#85aaff}.admin-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}.admin-status{margin-top:16px;padding:12px 14px;border-radius:10px;background:#ffffff0a;color:#b9c9df;font-size:13px;white-space:pre-wrap}.admin-status:empty{display:none}.admin-hidden{display:none!important}.owner-tag{font-size:10px;letter-spacing:2px;color:#83e1c3;font-weight:800}.warning{font-size:12px!important;color:#e6c58c!important}
+</style></head><body>
+<header class="nav"><a class="brand" href="/"><img src="/logo.png" alt="">padhora<span>.</span></a><nav><a href="/">Website</a><a href="/app/">Web app</a></nav><a class="btn small" href="/support.html">Support</a></header>
+<main class="wrap admin-wrap"><section class="admin-card"><span class="owner-tag">PRIVATE · OWNER CONSOLE</span><h1>Broadcast centre</h1><p>Send an announcement to Padhora users. Only the account explicitly allowlisted by the server can send broadcasts.</p>
+<div id="login"><label class="admin-label" for="email">Your Padhora account email</label><input class="admin-input" id="email" type="email" autocomplete="username" placeholder="Email address"><label class="admin-label" for="password">Password</label><input class="admin-input" id="password" type="password" autocomplete="current-password" placeholder="Password"><div class="admin-actions"><button class="btn" id="loginBtn">Sign in</button></div></div>
+<div id="composer" class="admin-hidden"><p id="who"></p><label class="admin-label" for="title">Notification title</label><input class="admin-input" id="title" maxlength="90" placeholder="e.g. Padhora update"><label class="admin-label" for="body">Message</label><textarea class="admin-input" id="body" maxlength="500" rows="4" placeholder="Write your announcement..."></textarea><label class="admin-label" for="link">Optional destination link</label><input class="admin-input" id="link" maxlength="300" placeholder="https://padhora.pages.dev/... or /app/"><p class="warning">This sends a notification to every profile. Sending cannot be undone. Avoid frequent or unnecessary broadcasts.</p><div class="admin-actions"><button class="btn" id="sendBtn">Send to everyone ↗</button><button class="btn ghost" id="logoutBtn">Sign out</button></div></div>
+<div class="admin-status" id="status" role="status" aria-live="polite"></div></section></main>
+<footer><div class="wrap foot"><a class="brand" href="/"><img src="/logo.png" alt="">padhora<span>.</span></a><small>Private owner tools</small><div><a href="/support.html">Support</a><a href="https://github.com/harshit2k9/Padhora">GitHub</a></div></div></footer>
+<script>
+(() => {
+ const sb = window.supabase.createClient('https://bwllqdzalcuhadsxxjzs.supabase.co','sb_publishable_BeHfjeWSQoL1zDsNg3df1A_hn8XBkRu',{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+ const $=id=>document.getElementById(id), status=m=>$('status').textContent=m;
+ async function showSession(){
+  const {data:{session}}=await sb.auth.getSession();
+  $('login').classList.toggle('admin-hidden',!!session);
+  $('composer').classList.toggle('admin-hidden',!session);
+  if(session) $('who').textContent='Signed in as '+(session.user.email||'your account')+' · server authorization is still required.';
+ }
+ $('loginBtn').onclick=async()=>{
+  status('Signing in…'); const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
+  if(error){status(error.message);return;} status('Signed in.'); await showSession();
+ };
+ $('logoutBtn').onclick=async()=>{await sb.auth.signOut();status('Signed out.');await showSession();};
+ $('sendBtn').onclick=async()=>{
+  const title=$('title').value.trim(), body=$('body').value.trim(), link=$('link').value.trim();
+  if(!title||!body){status('Enter both a title and a message.');return;}
+  if(!confirm('Send this announcement to every Padhora user? This cannot be undone.'))return;
+  $('sendBtn').disabled=true;status('Sending broadcast…');
+  try{
+   const {data:{session}}=await sb.auth.getSession(); if(!session)throw new Error('Please sign in again.');
+   const {data,error}=await sb.functions.invoke('owner-broadcast',{body:{title,body,link}});
+   if(error)throw error; status('Broadcast created for '+data.sentTo+' user profiles. Push delivery depends on the existing FCM webhook configuration.');
+   $('title').value='';$('body').value='';$('link').value='';
+  }catch(e){status(e.message||'Broadcast failed.');}
+  finally{$('sendBtn').disabled=false;}
+ };
+ sb.auth.onAuthStateChange(()=>showSession()); showSession();
+})();
+</script></body></html>
