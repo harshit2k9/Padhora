@@ -1416,17 +1416,18 @@ function renderShell() {
     </aside>
     <div class="main">
       <div class="topbar">
-        <div class="row grow topbar-context">
-          <span class="topbar-mobile-brand"><img src="/logo.png" alt=""> Padhora</span><span class="topbar-divider"></span>
-          <b style="font-size:14px">${esc(S.active ? S.active.name : 'Personal workspace')}</b>
-          ${S.active ? `<span class="pill" style="background:var(--primary-soft);color:#bcd4ff">${esc(S.active.role || 'student')}</span>` : ''}
+        <div class="topbar-context">
+          <span class="topbar-mobile-brand"><img src="/logo.png" alt=""> Padhora</span>
+          <div class="topbar-breadcrumb"><span>Workspace</span><b>/</b><strong>${esc((NAV.find(([id]) => id === S.view) || ['today','','Today'])[2])}</strong></div>
+          ${S.active ? `<span class="topbar-group"><i></i>${esc(S.active.name)}</span>` : '<span class="topbar-group">Personal workspace</span>'}
         </div>
-        <div class="row">
-          <span class="pill" style="background:rgba(245,196,81,.14);color:var(--gold)">★ ${asInt(S.me.points)} pts</span>
-          <button class="icon-btn" data-view="notifications" title="Notifications">◉</button>
+        <div class="topbar-actions">
+          <span class="points-pill"><span>★</span> ${asInt(S.me.points)} pts</span>
+          <button class="icon-btn topbar-alert" data-view="notifications" title="Notifications" aria-label="Notifications">◉${unread ? `<i>${unread > 9 ? '9+' : unread}</i>` : ''}</button>
+          <button class="topbar-profile" data-view="settings" title="Profile and settings">${avatarHtml(S.me.name, S.me.color, 32)}</button>
         </div>
       </div>
-      <nav class="mobile-nav">${NAV.map(([id, , label]) => `<button data-view="${id}" class="${S.view === id ? 'active' : ''}">${label}</button>`).join('')}</nav>
+      <nav class="mobile-nav" aria-label="Application navigation">${NAV.map(([id, ico, label]) => `<button data-view="${id}" class="${S.view === id ? 'active' : ''}" aria-current="${S.view === id ? 'page' : 'false'}"><span>${ico}</span><small>${label}</small></button>`).join('')}</nav>
       <div class="page" id="view"></div>
     </div>
   </div>`;
