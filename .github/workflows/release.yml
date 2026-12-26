@@ -149,6 +149,9 @@ jobs:
               "downloadUrl": os.environ["DOWNLOAD_URL"],
               "releaseUrl": f"https://github.com/{os.environ['REPOSITORY']}/releases/tag/{os.environ['RELEASE_TAG']}",
               "sha256": os.environ["APK_SHA256"],
+              "fileSizeBytes": int(os.environ["APK_SIZE"]),
+              "minAndroidVersion": "7.0",
+              "releaseNotesUrl": f"https://github.com/{os.environ['REPOSITORY']}/releases/tag/{os.environ['RELEASE_TAG']}",
               "message": f"Padhora {os.environ['VERSION_NAME']} is available. Update to get the latest improvements."
           }
           if manifest["minVersionCode"] > code:
