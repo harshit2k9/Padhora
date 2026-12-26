@@ -1299,7 +1299,7 @@ const NAV = [
 function render() {
   if (S.loading) {
     $('#app').innerHTML = `<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px">
-      <img src="logo.png" alt="Padhora" style="width:84px;height:84px;border-radius:24px;box-shadow:0 18px 60px rgba(124,92,255,.5)">
+      <img src="/logo.png" alt="Padhora" style="width:84px;height:84px;border-radius:24px;box-shadow:0 18px 60px rgba(124,92,255,.5)">
       <div style="font-weight:800;font-size:20px">Padhora</div>
       <div class="muted small">Loading your hive…</div></div>`;
     return;
@@ -1393,7 +1393,7 @@ function renderShell() {
   $('#app').innerHTML = `
   <div class="shell">
     <aside class="side">
-      <div class="brand"><img src="logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
+      <div class="brand"><img src="/logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
       ${navHtml}
       <div class="me">
         ${avatarHtml(S.me.name, S.me.color, 36)}
