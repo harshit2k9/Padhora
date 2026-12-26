@@ -47,7 +47,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       body: SafeArea(
         bottom: false,
         child: ListView(
-          padding: kPage.copyWith(bottom: 96),
+          padding: kPage.copyWith(bottom: 32),
           children: [
             Row(
               children: [

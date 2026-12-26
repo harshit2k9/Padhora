@@ -1,7 +1,7 @@
 /// Keep these two values in sync with `version:` in pubspec.yaml.
 /// [kAppVersionCode] must match the build number after the `+`.
-const int kAppVersionCode = 10;
-const String kAppVersionName = '1.2.0';
+const int kAppVersionCode = 11;
+const String kAppVersionName = '1.2.1';
 
 /// Where the app reads the latest release info from the Padhora website.
 /// Update this file on the website when you release a new build.

@@ -32,7 +32,6 @@ class _HomeShellState extends State<HomeShell> {
     ];
 
     return Scaffold(
-      extendBody: true,
       body: DecoratedBox(
         decoration: const BoxDecoration(gradient: Hive.backdrop),
         child: IndexedStack(index: _index, children: tabs),
