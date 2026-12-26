@@ -1403,14 +1403,14 @@ async function loadAndroidRelease() {
     const tag = document.getElementById('android-apk-tag');
     if (link) link.href = androidReleaseUrl();
     if (version) version.textContent = data.latestVersionName ? 'Latest version · v' + data.latestVersionName : 'Android release';
-    if (tag) tag.textContent = data.downloadUrl && /releases\\/download\\//.test(data.downloadUrl) ? 'Download APK' : 'View releases';
+    if (tag) tag.textContent = data.downloadUrl && data.downloadUrl.includes('/releases/download/') ? 'Download APK' : 'View releases';
   } catch (_) {
     // The web app remains usable if release metadata is temporarily unavailable.
   }
 }
 
 function downloadsHtml() {
-  const direct = Boolean(ANDROID_RELEASE && ANDROID_RELEASE.downloadUrl && /releases\\/download\\//.test(ANDROID_RELEASE.downloadUrl));
+  const direct = Boolean(ANDROID_RELEASE && ANDROID_RELEASE.downloadUrl && ANDROID_RELEASE.downloadUrl.includes('/releases/download/'));
   return `<div class="downloads">
     <div class="dl-head"><h3>Get Padhora on your phone</h3><span class="muted small">Same account and data as the web app.</span></div>
     <div class="dl-grid">
