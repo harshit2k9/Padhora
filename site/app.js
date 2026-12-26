@@ -1384,17 +1384,28 @@ function renderShell() {
   if (!NAV.some(([id]) => id === S.view)) S.view = 'today';
   const groupName = S.active ? S.active.name : 'No group yet';
   const unread = S.notifications.filter((n) => !n.is_read).length;
-  const navHtml = NAV.map(([id, ico, label]) => `
-    <button class="nav-item ${S.view === id ? 'active' : ''}" data-view="${id}">
-      <span class="ico">${ico}</span><span>${label}</span>
-      ${id === 'notifications' && unread ? `<span class="badge" data-unread>${unread > 9 ? '9+' : unread}</span>` : (id === 'notifications' ? '<span class="badge hidden" data-unread>0</span>' : '')}
-    </button>`).join('');
+  const navGroups = [
+    ['YOUR DAY', ['today', 'schedule', 'focus']],
+    ['LEARN', ['section', 'exams', 'assignments', 'attendance', 'resources', 'doubts']],
+    ['PROGRESS', ['rank', 'stats']],
+    ['WORKSPACE', ['search', 'notifications', 'groups', 'settings']],
+  ];
+  const navHtml = navGroups.map(([heading, ids]) => {
+    const items = ids.map((id) => {
+      const item = NAV.find(([key]) => key === id);
+      if (!item) return '';
+      const [, ico, label] = item;
+      const badge = id === 'notifications' ? (unread ? `<span class="badge" data-unread>${unread > 9 ? '9+' : unread}</span>` : '<span class="badge hidden" data-unread>0</span>') : '';
+      return `<button class="nav-item ${S.view === id ? 'active' : ''}" data-view="${id}"><span class="ico">${ico}</span><span>${label}</span>${badge}</button>`;
+    }).join('');
+    return `<div class="side-nav-group"><div class="side-nav-heading">${heading}</div>${items}</div>`;
+  }).join('');
 
   $('#app').innerHTML = `
   <div class="shell">
     <aside class="side">
-      <div class="brand"><img src="/logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
-      ${navHtml}
+      <div class="brand side-brand"><img src="/logo.png" alt="Padhora logo"><span class="name">Padhora</span><span class="side-brand-tag">STUDENT SPACE</span></div>
+      <div class="side-navigation">${navHtml}</div>
       <div class="me">
         ${avatarHtml(S.me.name, S.me.color, 36)}
         <div class="grow">
@@ -1405,8 +1416,9 @@ function renderShell() {
     </aside>
     <div class="main">
       <div class="topbar">
-        <div class="row grow">
-          <b style="font-size:14px">${esc(S.active ? S.active.name : 'Padhora')}</b>
+        <div class="row grow topbar-context">
+          <span class="topbar-mobile-brand"><img src="/logo.png" alt=""> Padhora</span><span class="topbar-divider"></span>
+          <b style="font-size:14px">${esc(S.active ? S.active.name : 'Personal workspace')}</b>
           ${S.active ? `<span class="pill" style="background:var(--primary-soft);color:#bcd4ff">${esc(S.active.role || 'student')}</span>` : ''}
         </div>
         <div class="row">
