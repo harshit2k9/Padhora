@@ -1311,37 +1311,50 @@ function render() {
 function renderAuth() {
   const tab = S.authTab;
   $('#app').innerHTML = `
-  <div class="auth-wrap">
-    <div class="auth-hero">
-      <div class="hero">
-        <div class="brand"><img src="logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
-        <h1>Plan your week.<br><span class="accent">Show up. Earn.</span></h1>
-        <p class="lede">Your study planner and section hub. Classes and study blocks, reminders, attendance, chat with your section, notes and PYQs, doubts and a live leaderboard.</p>
-        <div class="hero-points">
-          <div class="hp"><b>Auto alarms</b><span class="muted tiny">Study blocks ring on time.</span></div>
-          <div class="hp"><b>Section chat</b><span class="muted tiny">Notes, PYQs and doubts.</span></div>
-          <div class="hp"><b>Points and ranks</b><span class="muted tiny">Earn for real progress.</span></div>
-          <div class="hp"><b>Works on web</b><span class="muted tiny">Same account as the app.</span></div>
-        </div>
+  <div class="auth-wrap auth-v2">
+    <header class="auth-topbar">
+      <a class="auth-brand" href="/" aria-label="Padhora home">
+        <img src="/logo.png" alt="Padhora">
+        <span>padhora<span class="brand-dot">.</span></span>
+      </a>
+      <div class="auth-top-actions">
+        <span class="secure-note"><i></i> Your student workspace</span>
+        <a href="/" class="auth-home-link">Home <span aria-hidden="true">↗</span></a>
       </div>
-      <div class="auth-card">
-        <h2>${tab === 'in' ? 'Welcome back' : 'Create your account'}</h2>
-        <p class="muted small">${tab === 'in' ? 'Use the same account as the Padhora app.' : 'Start solo, then join your section group.'}</p>
+    </header>
+    <main class="auth-main">
+      <section class="auth-intro">
+        <div class="auth-kicker"><span>✦</span> BUILT FOR YOUR CAMPUS LIFE</div>
+        <h1>Make room for<br><span class="accent">what matters.</span></h1>
+        <p class="lede">Your classes, study plans and campus community — organised in one calm, focused space.</p>
+        <div class="auth-feature-grid">
+          <div class="auth-feature"><span class="feature-icon">◷</span><div><b>Stay on schedule</b><small>Timetables, reminders and attendance.</small></div></div>
+          <div class="auth-feature"><span class="feature-icon">✦</span><div><b>Make progress</b><small>Focus sessions, streaks and points.</small></div></div>
+          <div class="auth-feature"><span class="feature-icon">⌘</span><div><b>Learn together</b><small>Section chat, notes, PYQs and doubts.</small></div></div>
+          <div class="auth-feature"><span class="feature-icon">↗</span><div><b>Pick up anywhere</b><small>One account across web and Android.</small></div></div>
+        </div>
+        <div class="auth-footnote"><span>✧</span> A little more organised. A lot more intentional.</div>
+      </section>
+      <section class="auth-card auth-card-v2">
+        <div class="auth-card-mark"><img src="/logo.png" alt=""><span>PADHORA ACCOUNT</span></div>
+        <h2>${tab === 'in' ? 'Welcome back' : 'Join Padhora'}</h2>
+        <p class="muted small">${tab === 'in' ? 'Sign in to continue where you left off.' : 'Create your account and get started.'}</p>
         <div class="tabbar">
-          <button data-auth-tab="in" class="${tab === 'in' ? 'active' : ''}">Sign in</button>
-          <button data-auth-tab="up" class="${tab === 'up' ? 'active' : ''}">Sign up</button>
+          <button type="button" data-auth-tab="in" class="${tab === 'in' ? 'active' : ''}">Sign in</button>
+          <button type="button" data-auth-tab="up" class="${tab === 'up' ? 'active' : ''}">Create account</button>
         </div>
         <form id="auth-form">
-          ${tab === 'up' ? `<label class="field"><span>Name</span><input name="name" required placeholder="Your name"></label>` : ''}
-          <label class="field"><span>Email</span><input name="email" type="email" required placeholder="you@college.edu"></label>
-          <label class="field"><span>Password</span><input name="password" type="password" required minlength="6" placeholder="At least 6 characters"></label>
-          ${tab === 'up' ? `<label class="field"><span>Referral code (optional)</span><input name="referral" placeholder="e.g. HIVE1234" style="text-transform:uppercase"></label>` : ''}
-          <button class="btn block" type="submit" ${S.authBusy ? 'disabled' : ''}>${S.authBusy ? 'Please wait…' : (tab === 'in' ? 'Sign in' : 'Create account')}</button>
-          <div class="form-error">${esc(S.authError)}</div>
+          ${tab === 'up' ? `<label class="field"><span>Your name</span><input name="name" autocomplete="name" required placeholder="Enter your name"></label>` : ''}
+          <label class="field"><span>Email address</span><input name="email" type="email" autocomplete="email" required placeholder="you@college.edu"></label>
+          <label class="field"><span>Password</span><input name="password" type="password" autocomplete="${tab === 'in' ? 'current-password' : 'new-password'}" required minlength="6" placeholder="At least 6 characters"></label>
+          ${tab === 'up' ? `<label class="field"><span>Referral code <em>(optional)</em></span><input name="referral" placeholder="Enter referral code" style="text-transform:uppercase"></label>` : ''}
+          <button class="btn block auth-submit" type="submit" ${S.authBusy ? 'disabled' : ''}>${S.authBusy ? 'Please wait…' : (tab === 'in' ? 'Sign in to Padhora' : 'Create my account')} <span aria-hidden="true">→</span></button>
+          <div class="form-error" role="alert">${esc(S.authError)}</div>
         </form>
-        <div class="auth-links">${tab === 'in' ? 'New here? Choose Sign up above.' : 'You and your friend get +100 points with a referral code.'}</div>
-      </div>
-    </div>
+        <div class="auth-links">${tab === 'in' ? 'New to Padhora? Create an account above.' : 'Already have an account? Choose Sign in.'}</div>
+        <div class="auth-card-bottom"><span>🔒</span> Your account is protected by secure sign-in.</div>
+      </section>
+    </main>
     ${downloadsHtml()}
   </div>`;
 
