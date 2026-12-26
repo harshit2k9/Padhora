@@ -1,11 +1,12 @@
 {
-  "latestVersionCode": 11,
-  "latestVersionName": "1.2.1",
+  "latestVersionCode": 12,
+  "latestVersionName": "1.2.2",
   "minVersionCode": 10,
-  "downloadUrl": "https://github.com/harshit2k9/Padhora/releases",
-  "releaseUrl": "https://github.com/harshit2k9/Padhora/releases",
-  "releaseNotesUrl": "https://github.com/harshit2k9/Padhora/releases",
-  "sha256": null,
+  "downloadUrl": "https://github.com/harshit2k9/Padhora/releases/download/v1.2.2/padhora-1.2.2-12.apk",
+  "releaseUrl": "https://github.com/harshit2k9/Padhora/releases/tag/v1.2.2",
+  "sha256": "542719746c427f9be77589958ea7439752c8bedc1d70c9d71571d1794a2e8fda",
+  "fileSizeBytes": 78772700,
   "minAndroidVersion": "7.0",
-  "message": "Padhora Android releases are published here. Download only releases signed by the official Padhora signing key."
+  "releaseNotesUrl": "https://github.com/harshit2k9/Padhora/releases/tag/v1.2.2",
+  "message": "Padhora 1.2.2 is available. Update to get the latest improvements."
 }
