@@ -839,3 +839,11 @@ textarea { min-height:100px;resize:vertical; }
 @media(prefers-reduced-motion:reduce) {
  *,*::before,*::after { scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important; }
 }
+
+
+.page-head-copy { min-width:0; }
+.page-eyebrow { display:flex;align-items:center;gap:7px;margin-bottom:9px;color:#7188a7;font-size:8px;font-weight:850;letter-spacing:1.55px; }
+.page-eyebrow i { width:6px;height:6px;border-radius:50%;background:#79a8f5;box-shadow:0 0 0 3px rgba(121,168,245,.12); }
+.page-eyebrow b { color:#405574;font-weight:600; }
+.page-head-actions { align-items:center; }
+@media(max-width:760px) { .page-head-actions { justify-content:flex-start; } }
