@@ -25,9 +25,9 @@ function slotHtml(entry, key, options = {}) {
           ? `<button class="btn small-btn soft" data-attend="${esc(entry.subject)}" data-key="${key}">Present</button>
              <button class="btn small-btn ghost" data-absent="${esc(entry.subject)}" data-key="${key}">Absent</button>`
           : `<button class="btn small-btn ${done ? 'done-pill' : 'soft'}" data-complete="${esc(entry.id)}" data-key="${key}">${done ? '✓ Done' : 'Mark done'}</button>`}
-        ${canEdit ? `<button class="btn small-btn ghost" data-edit-entry="${esc(entry.id)}">Edit</button>` : ''}
+        ${canEdit ? `<button class="btn small-btn ghost" data-edit-entry="${esc(entry.id)}" data-key="${key}">Edit</button>` : ''}
         ${!options.attendance ? `<button class="btn small-btn ghost" data-focus-entry="${esc(entry.id)}">Focus</button>` : ''}
-        ${canDelete ? `<button class="btn small-btn ghost" data-del-entry="${esc(entry.id)}" title="Delete slot">🗑</button>` : ''}
+        ${canDelete ? `<button class="btn small-btn ghost" data-del-entry="${esc(entry.id)}" data-key="${key}" title="Delete slot">🗑</button>` : ''}
       </div>
     </div>
   </div>`;
@@ -113,7 +113,7 @@ function wireSlotActions() {
   $$('[data-complete]').forEach((b) => b.onclick = () => toggleComplete(b.dataset.complete, b.dataset.key));
   $$('[data-edit-entry]').forEach((b) => b.onclick = () => {
     const entry = S.entries.find((e) => e.id === b.dataset.editEntry);
-    if (entry) openEntryModal(entry);
+    if (entry) openEntryModal(entry, b.dataset.key || null);
   });
   $$('[data-focus-entry]').forEach((b) => b.onclick = () => {
     S.focusEntryId = b.dataset.focusEntry;
@@ -121,7 +121,8 @@ function wireSlotActions() {
     render();
   });
   $$('[data-del-entry]').forEach((b) => b.onclick = () => {
-    if (confirm('Delete this slot? Points from completed runs are taken back.')) deleteEntry(b.dataset.delEntry);
+    const entry = S.entries.find((e) => e.id === b.dataset.delEntry);
+    if (entry) askDeleteEntry(entry, b.dataset.key || selectedDateKey());
   });
 }
 
@@ -369,7 +370,7 @@ function searchResultsHtml() {
   const groups = [
     ['Timetable', visibleEntries().filter((e) => hit(e.subject) || hit(e.topic) || hit(e.room)).map((e) => ({
       title: e.subject + (e.topic ? ` · ${e.topic}` : ''),
-      sub: `${WEEK_FULL[asInt(e.weekday) - 1]} · ${fmtRange(asInt(e.start_min), asInt(e.end_min))}`,
+      sub: `${entrySummary(e)} · ${fmtRange(asInt(e.start_min), asInt(e.end_min))}`,
       view: 'schedule',
     }))],
     ['Exams', S.exams.filter((e) => hit(e.subject) || hit(e.title) || hit(e.room)).map((e) => ({
@@ -711,7 +712,7 @@ function openDoubt(id) {
       const who = S.people.find((p) => p.id === a.user_id) || {};
       const isAccepted = a.id === d.accepted_answer_id;
       return `<div class="card tight" style="margin-bottom:8px;${isAccepted ? 'border-color:var(--mint)' : ''}">
-        <div class="tiny" style="color:${who.color || '#7c5cff'}">${esc(who.name || 'Student')}${isAccepted ? ' · accepted answer' : ''}</div>
+        <div class="tiny" style="color:${who.color || '#4c8dff'}">${esc(who.name || 'Student')}${isAccepted ? ' · accepted answer' : ''}</div>
         <div class="small" style="margin-top:3px">${esc(a.body)}</div>
         ${canAccept && !isAccepted ? `<button class="btn small-btn soft" style="margin-top:8px" data-accept="${a.id}">Accept answer</button>` : ''}
       </div>`;
@@ -1047,52 +1048,184 @@ function copyText(text) {
 }
 
 /* ---------------------------------------------------------------- modals */
-function openEntryModal(entry = null) {
+function entrySummary(entry) {
+  if (entry.kind === 'study') {
+    return entry.start_date ? `Every day from ${prettyDate(entry.start_date)}` : 'Every day';
+  }
+  if (entry.is_repeating === false) {
+    return entry.start_date ? `${prettyDate(entry.start_date)} only` : WEEK_FULL[asInt(entry.weekday) - 1];
+  }
+  return `${WEEK_FULL[asInt(entry.weekday) - 1]} · weekly`;
+}
+
+/// Asks the student to apply an edit to one day or to every day of a series.
+function askEditScope(entry, key) {
+  const dateLabel = parseDay(key).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const body = entry.kind === 'study'
+    ? `This study block runs every day. You can change only ${dateLabel} or every day from its start date.`
+    : `This class repeats. You can change only ${dateLabel} or the whole series.`;
+  return new Promise((resolve) => {
+    const host = $('#modal-root');
+    const overlay = document.createElement('div');
+    overlay.innerHTML = `<div class="modal-back" style="z-index:70"><div class="modal">
+      <h3>Apply this change to…</h3>
+      <p class="small muted" style="margin-bottom:14px">${esc(body)}</p>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-edit-scope="cancel">Keep editing</button>
+        <button class="btn soft" type="button" data-edit-scope="day">This day only</button>
+        <button class="btn" type="button" data-edit-scope="all">All days</button>
+      </div>
+    </div></div>`;
+    const el = overlay.firstElementChild;
+    host.appendChild(el);
+    const finish = (value) => { el.remove(); resolve(value); };
+    el.querySelectorAll('[data-edit-scope]').forEach((b) => {
+      b.onclick = () => finish(b.dataset.editScope === 'cancel' ? null : b.dataset.editScope);
+    });
+    el.addEventListener('click', (ev) => { if (ev.target === el) finish(null); });
+  });
+}
+
+/// Asks whether to remove one day or every day of a series.
+function askDeleteEntry(entry, key) {
+  const series = isSeriesEntry(entry);
+  const dateLabel = parseDay(key).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const body = series
+    ? (entry.kind === 'study'
+      ? `This study block runs every day. Remove only ${dateLabel} or every day?`
+      : `This class repeats. Remove only ${dateLabel} or the whole series?`)
+    : 'This one-off slot will be removed.';
+  openModal(`<h3>${entry.kind === 'study' ? 'Remove study block?' : 'Remove class?'}</h3>
+    <p class="small" style="margin-bottom:8px">${esc(entry.subject)} · ${fmtRange(asInt(entry.start_min), asInt(entry.end_min))}${entry.topic ? ' · ' + esc(entry.topic) : ''}</p>
+    <p class="small muted" style="margin-bottom:8px">${esc(body)}${entry.is_shared ? ' Shared section slots disappear for everyone.' : ''}</p>
+    <p class="tiny muted" style="margin-bottom:12px">Points from completed runs are taken back.</p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close="1">Keep</button>
+      ${series ? '<button class="btn soft" type="button" data-del-scope="day">This day only</button>' : ''}
+      <button class="btn" type="button" data-del-scope="all" style="background:var(--danger)">${series ? 'All days' : 'Remove'}</button>
+    </div>`);
+  $$('[data-del-scope]').forEach((b) => b.onclick = () => {
+    if (b.dataset.delScope === 'day') deleteEntryOccurrence(entry, key);
+    else deleteEntry(entry.id);
+  });
+}
+
+function openEntryModal(entry = null, occurrenceKey = null) {
   const editing = Boolean(entry);
   if (!editing && !S.active && !S.me.section_id) {
     toast('Join a group first, or keep a solo schedule from the Groups tab.', true);
     return;
   }
   const canShare = !editing && S.active && S.active.role === 'admin';
-  const defaultDay = entry ? asInt(entry.weekday) : selectedWeekDay();
+  const baseKey = occurrenceKey || selectedDateKey();
+  const startDateValue = entry
+    ? (entry.start_date ? String(entry.start_date).slice(0, 10) : baseKey)
+    : baseKey;
+  const endDateValue = entry && entry.end_date ? String(entry.end_date).slice(0, 10) : '';
+  const kindValue = entry ? (entry.kind || 'class') : 'study';
+  const repeatingValue = entry ? entry.is_repeating !== false : true;
   const startValue = entry ? toTimeValue(asInt(entry.start_min)) : '09:00';
   const endValue = entry ? toTimeValue(asInt(entry.end_min)) : '10:00';
-  const isStudy = entry && entry.kind === 'study';
-  const daysHtml = editing
-    ? `<select name="day">${WEEK_FULL.map((d, i) => `<option value="${i + 1}" ${i + 1 === defaultDay ? 'selected' : ''}>${d}</option>`).join('')}</select>`
-    : `<div class="wrap">${WEEK.map((d, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" name="day" value="${i + 1}" ${i + 1 === defaultDay ? 'checked' : ''} style="width:auto;margin-right:4px">${d}</label>`).join('')}</div>`;
-  openModal(`<h3>${editing ? 'Edit timetable slot' : 'Add a slot'}</h3>
+  const startWeekday = weekdayIndex(parseDay(startDateValue)) + 1;
+  const selectedDays = new Set([entry ? asInt(entry.weekday) : startWeekday]);
+  const daysHtml = WEEK.map((d, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" name="day" value="${i + 1}" ${selectedDays.has(i + 1) ? 'checked' : ''} style="width:auto;margin-right:4px">${d}</label>`).join('');
+  openModal(`<h3>${editing ? 'Edit study slot' : 'Plan a study slot'}</h3>
+    <p class="tiny muted" id="entry-kind-note" style="margin-bottom:8px"></p>
     <form id="entry-form">
       <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. Operating Systems" value="${esc(entry ? entry.subject : '')}"></label>
-      <label class="field"><span>Topic (optional)</span><input name="topic" placeholder="e.g. Deadlocks" value="${esc(entry && entry.topic ? entry.topic : '')}"></label>
-      <label class="field"><span>${editing ? 'Day' : 'Days'}</span>${daysHtml}</label>
+      <label class="field"><span id="entry-topic-label">Topic</span><input name="topic" placeholder="e.g. Deadlocks" value="${esc(entry && entry.topic ? entry.topic : '')}"></label>
+      <label class="field"><span>Kind</span><select name="kind" id="entry-kind"><option value="study" ${kindValue === 'study' ? 'selected' : ''}>Study block</option><option value="class" ${kindValue === 'class' ? 'selected' : ''}>Class</option></select></label>
+      <div class="row" style="gap:10px">
+        <label class="field grow"><span id="entry-start-label">Starts from</span><input name="startDate" id="entry-start-date" type="date" required value="${esc(startDateValue)}"></label>
+        <label class="field grow"><span id="entry-end-label">Runs until</span><input name="endDate" id="entry-end-date" type="date" value="${esc(endDateValue)}"></label>
+      </div>
+      <div id="entry-class-options">
+        <label class="field"><span>Repeat weekly</span>
+          <label class="chip" style="cursor:pointer"><input type="checkbox" name="repeating" id="entry-repeating" ${repeatingValue ? 'checked' : ''} style="width:auto;margin-right:6px">Same class every week</label></label>
+        <label class="field" id="entry-days-field"><span>${editing ? 'Day' : 'Repeat on these days'}</span><div class="wrap" id="entry-day-chips">${daysHtml}</div></label>
+      </div>
       <div class="row" style="gap:10px">
         <label class="field grow"><span>Start</span><input name="start" type="time" value="${esc(startValue)}" required></label>
         <label class="field grow"><span>End</span><input name="end" type="time" value="${esc(endValue)}" required></label>
       </div>
-      <div class="row" style="gap:10px">
-        <label class="field grow"><span>Kind</span><select name="kind"><option value="class" ${isStudy ? '' : 'selected'}>Class</option><option value="study" ${isStudy ? 'selected' : ''}>Study block</option></select></label>
-        <label class="field grow"><span>Room (optional)</span><input name="room" placeholder="e.g. B-204" value="${esc(entry && entry.room ? entry.room : '')}"></label>
-      </div>
+      <label class="field"><span>Room (optional)</span><input name="room" placeholder="e.g. B-204" value="${esc(entry && entry.room ? entry.room : '')}"></label>
       ${canShare ? `<label class="field"><span>Share with section</span>
         <label class="chip" style="cursor:pointer"><input type="checkbox" name="shared" style="width:auto;margin-right:6px">Every member gets this class</label></label>` : ''}
-      ${editing ? '<p class="tiny muted" style="margin-bottom:4px">Changes apply to this weekly slot.</p>' : ''}
+      <p class="tiny muted" id="entry-save-note" style="margin-bottom:6px"></p>
       <div class="modal-actions"><button class="btn grow" type="submit">${editing ? 'Save changes' : 'Add slot'}</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
     </form>`);
-  $('#entry-form').onsubmit = (e) => {
+  const kindEl = $('#entry-kind');
+  const repeatingEl = $('#entry-repeating');
+  const startEl = $('#entry-start-date');
+  const endEl = $('#entry-end-date');
+  const dayInputs = () => $$('#entry-day-chips input[name="day"]');
+  const syncForm = () => {
+    const isStudy = kindEl.value === 'study';
+    const repeating = repeatingEl.checked;
+    $('#entry-class-options').classList.toggle('hidden', isStudy);
+    $('#entry-days-field').classList.toggle('hidden', !(!isStudy && repeating));
+    $('#entry-kind-note').textContent = isStudy
+      ? 'Study blocks run every day from the start date. Add a topic so you know what to study.'
+      : (repeating
+        ? 'Classes repeat weekly from the start date. Pick the days and an optional end date.'
+        : 'One-off class: it shows only on its first day.');
+    $('#entry-topic-label').textContent = isStudy ? 'Topic (important)' : 'Topic (optional)';
+    $('#entry-start-label').textContent = isStudy ? 'Starts from' : 'First day';
+    $('#entry-end-label').textContent = isStudy ? 'Runs until' : (repeating ? 'Repeat until' : 'Ends on');
+    if (isStudy || !repeating) {
+      const wd = weekdayIndex(parseDay(startEl.value || startDateValue)) + 1;
+      dayInputs().forEach((c) => { c.checked = asInt(c.value) === wd; });
+    }
+    $('#entry-save-note').textContent = editing
+      ? (isSeriesEntry(entry) ? 'You can choose this day only on save.' : 'Changes apply to this slot.')
+      : 'Study blocks are daily. Classes can repeat every week or run once.';
+  };
+  kindEl.onchange = syncForm;
+  repeatingEl.onchange = syncForm;
+  startEl.onchange = () => {
+    if (endEl.value && endEl.value < startEl.value) endEl.value = '';
+    syncForm();
+  };
+  dayInputs().forEach((c) => c.onchange = () => {
+    if (editing && c.checked) dayInputs().forEach((o) => { if (o !== c) o.checked = false; });
+  });
+  syncForm();
+  $('#entry-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const days = editing ? [asInt(f.get('day')) || defaultDay] : f.getAll('day').map(Number);
+    const subject = (f.get('subject') || '').trim();
+    if (!subject) { toast('Give the slot a subject first.', true); return; }
+    const kind = f.get('kind');
+    const startDate = f.get('startDate') || startDateValue;
+    const endDate = f.get('endDate') || '';
+    const repeating = kind === 'class' ? Boolean(f.get('repeating')) : false;
+    const startWeekday = weekdayIndex(parseDay(startDate)) + 1;
+    let days = f.getAll('day').map(Number);
+    if (kind === 'study' || !repeating) days = [startWeekday];
     if (!days.length) { toast('Pick at least one day.', true); return; }
     const startMin = toMin(f.get('start')), endMin = toMin(f.get('end'));
     if (endMin <= startMin) { toast('End time must be after the start.', true); return; }
+    if (endDate && endDate < startDate) { toast('End date must be on or after the start date.', true); return; }
     const data = {
-      subject: f.get('subject').trim(), topic: (f.get('topic') || '').trim(), weekdays: days,
-      startMin, endMin, kind: f.get('kind'), room: (f.get('room') || '').trim(),
-      shared: Boolean(f.get('shared')),
+      subject, topic: (f.get('topic') || '').trim(), weekdays: days,
+      startMin, endMin, kind, room: (f.get('room') || '').trim(),
+      shared: Boolean(f.get('shared')), repeating, startDate, endDate: endDate || null,
     };
     if (editing) {
-      updateEntry(entry.id, { ...data, weekday: days[0] });
+      let scope = 'all';
+      if (isSeriesEntry(entry) && occurrenceKey) {
+        const picked = await askEditScope(entry, occurrenceKey);
+        if (!picked) return;
+        scope = picked;
+      }
+      if (scope === 'day') {
+        updateEntryOccurrence(entry, occurrenceKey, data);
+      } else {
+        updateEntry(entry.id, {
+          ...data,
+          weekday: kind === 'study' ? startWeekday : (repeating ? days[0] : startWeekday),
+        });
+      }
     } else {
       addEntry(data);
     }
