@@ -436,24 +436,45 @@ Views.mount.search = () => {
 /* ----------------------------------------------------------------- chat */
 Views.section = () => {
   if (!S.active) {
-    return `${pageHead('Section chat', 'Chat lives in a group')}
-      <div class="empty"><div class="big">💬</div><b>Chat lives in a group</b>Join a group and this tab fills up.<div style="margin-top:16px"><button class="btn" data-view="groups">Find your group</button></div></div>`;
+    return `${pageHead('Section chat', 'Your class community, in one place')}
+      <div class="chat-empty-state">
+        <div class="chat-empty-icon">✦</div>
+        <div class="chat-empty-copy"><span class="eyebrow">PADHORA COMMUNITY</span><h2>Your people are one group away.</h2><p>Join a section to share doubts, notes, PYQs and important updates with classmates.</p><button class="btn" data-view="groups">Explore groups <span aria-hidden="true">→</span></button></div>
+      </div>`;
   }
   const members = S.active.member_count || groupMembers().length;
-  const chips = S.groups.length > 1 ? `<div class="wrap" style="margin-bottom:12px">${S.groups.map((g) => `
-    <button class="chip ${g.id === S.chatId ? 'active' : ''}" data-chat="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
-  return `${pageHead(S.active.name, `${members} members · live chat`)}
-    ${chips}
-    <div class="chat-wrap">
-      <div class="chat-scroll" id="chat-scroll">${chatMessagesHtml()}</div>
-      <form class="chat-input" id="chat-form">
-        <label class="icon-btn" title="Attach file" style="cursor:pointer">📎
-          <input type="file" id="chat-file" class="hidden">
-        </label>
-        <input id="chat-text" class="grow" placeholder="Message ${esc(S.active.name)}…" autocomplete="off">
-        <button class="icon-btn" type="submit" style="background:var(--primary);border:0;color:#fff">↑</button>
-      </form>
-    </div>`;
+  const groups = S.groups.map((g) => `
+    <button class="chat-group-item ${g.id === S.chatId ? 'active' : ''}" data-chat="${g.id}">
+      <span class="chat-group-avatar">${esc(String(g.name || 'G').trim().slice(0,1).toUpperCase())}</span>
+      <span class="chat-group-meta"><b>${esc(g.name)}</b><small>${g.id === S.chatId ? 'Currently open' : 'Open conversation'}</small></span>
+      <span class="chat-group-arrow">›</span>
+    </button>`).join('');
+  const initial = String(S.active.name || 'S').trim().slice(0,1).toUpperCase();
+  return `${pageHead('Section chat', 'Stay connected with your classmates')}
+    <section class="chat-workspace">
+      <aside class="chat-rail">
+        <div class="chat-rail-head"><span class="eyebrow">YOUR COMMUNITY</span><span class="chat-count">${S.groups.length} ${S.groups.length === 1 ? 'group' : 'groups'}</span></div>
+        <div class="chat-group-list">${groups}</div>
+        <button class="chat-discover" data-view="groups"><span>＋</span> Discover groups</button>
+        <div class="chat-rail-note"><span class="chat-note-icon">✧</span><div><b>Study better together</b><small>Share resources and help each other move forward.</small></div></div>
+      </aside>
+      <section class="chat-main">
+        <header class="chat-room-head">
+          <div class="chat-room-identity">
+            <span class="chat-room-avatar">${esc(initial)}</span>
+            <div><h2>${esc(S.active.name)}</h2><p><span class="chat-live-dot"></span>${members} members <span class="chat-head-sep">·</span> Section conversation</p></div>
+          </div>
+          <div class="chat-room-actions"><span class="chat-secure-label"><span>✦</span> Your section</span></div>
+        </header>
+        <div class="chat-guidance"><span>✧</span><p>Welcome to your section space. Keep conversations helpful, respectful and focused on learning.</p></div>
+        <div class="chat-scroll" id="chat-scroll">${chatMessagesHtml()}</div>
+        <form class="chat-input" id="chat-form">
+          <label class="chat-attach" title="Attach study material" aria-label="Attach study material">＋<input type="file" id="chat-file" class="hidden"></label>
+          <div class="chat-compose-field"><input id="chat-text" class="grow" placeholder="Write a message to your section…" autocomplete="off" aria-label="Write a message"><span class="chat-compose-hint">Enter to send · Shift + Enter for a new line</span></div>
+          <button class="chat-send" type="submit" aria-label="Send message"><span>↑</span></button>
+        </form>
+      </section>
+    </section>`;
 };
 Views.mount.section = () => {
   const scroll = $('#chat-scroll');
