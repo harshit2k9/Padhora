@@ -3,10 +3,14 @@
 const Views = { mount: {} };
 
 function pageHead(title, subtitle, action = '') {
-  return `<div class="page-head between">
-    <div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>
-    <div class="row">${action}</div>
-  </div>`;
+  return `<header class="page-head">
+    <div class="page-head-copy">
+      <span class="page-eyebrow"><i></i> PADHORA <b>/</b> STUDENT SPACE</span>
+      <h1>${esc(title)}</h1>
+      <p>${esc(subtitle)}</p>
+    </div>
+    <div class="row page-head-actions">${action}</div>
+  </header>`;
 }
 
 function slotHtml(entry, key, options = {}) {
