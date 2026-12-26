@@ -58,6 +58,57 @@ void main() {
     expect(hoursLabel(150), '2.5h');
   });
 
+  test('slots respect start dates, end dates and daily study blocks', () {
+    final study = TimetableEntry(
+      id: 's1',
+      ownerId: 'u1',
+      sectionId: null,
+      subject: 'DBMS',
+      topic: 'Normalisation',
+      weekday: 1,
+      startMin: 9 * 60,
+      endMin: 10 * 60,
+      kind: 'study',
+      room: '',
+      isShared: false,
+      startDate: DateTime(2026, 12, 25),
+    );
+    expect(study.occursOn(DateTime(2026, 12, 24)), isFalse);
+    expect(study.occursOn(DateTime(2026, 12, 25)), isTrue);
+    expect(study.occursOn(DateTime(2026, 12, 27)), isTrue); // Sunday
+
+    final repeatClass = TimetableEntry(
+      id: 'c1',
+      ownerId: 'u1',
+      sectionId: null,
+      subject: 'OS',
+      topic: '',
+      weekday: 1,
+      startMin: 11 * 60,
+      endMin: 12 * 60,
+      kind: 'class',
+      room: 'A1',
+      isShared: false,
+      startDate: DateTime(2026, 12, 23),
+      endDate: DateTime(2026, 12, 31),
+    );
+    expect(repeatClass.occursOn(DateTime(2026, 12, 21)), isFalse); // before start
+    expect(repeatClass.occursOn(DateTime(2026, 12, 28)), isTrue); // Monday
+    expect(repeatClass.occursOn(DateTime(2027, 1, 4)), isFalse); // after end
+    expect(repeatClass.occursOn(DateTime(2026, 12, 29)), isFalse); // Tuesday
+  });
+
+  test('group names follow the standard format', () {
+    expect(
+      standardGroupName(section: 'MCE-2', college: 'DTU', gradYear: "'30"),
+      "Section(MCE-2) - College (DTU) - Grad Year ('30)",
+    );
+    expect(
+      standardGroupName(section: 'Section MCE-2', college: 'College DTU', gradYear: '2030'),
+      "Section(MCE-2) - College (DTU) - Grad Year ('30)",
+    );
+  });
+
   test('merged rows remember which group they came from', () {
     final resource = ResourceItem.fromMap({
       'id': 'r1',

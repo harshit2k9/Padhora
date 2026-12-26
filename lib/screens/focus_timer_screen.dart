@@ -21,9 +21,10 @@ class _Preset {
 }
 
 /// Focus blocks with automatic Do Not Disturb, an always-on screen,
-/// background music and an optional app allow-list that really closes the
-/// other apps. The timer counts wall-clock time, so it keeps running when the
-/// student leaves the app, held up by a small foreground service.
+/// background music and an optional app allow-list. The focus guard spots
+/// distracting apps with usage stats and reminds the student to return,
+/// without using an accessibility service. The timer counts wall-clock time,
+/// so it keeps running when the student leaves the app.
 class FocusTimerScreen extends StatefulWidget {
   const FocusTimerScreen({super.key, this.entry});
 
@@ -142,7 +143,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     if (!_running) return;
     // Returned from the Do Not Disturb settings page: switch it on now.
     if (!_dndOn) unawaited(_turnOnDnd());
-    // Returned from the app-blocking settings page: start blocking now.
+    // Returned from the usage access page: start the guard now.
     if (!_blockingOn) unawaited(_syncBlocking());
     unawaited(_checkStopRequest());
   }
@@ -229,9 +230,9 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     });
   }
 
-  /// Starts closing apps that are not allowed. When the permission is still
-  /// missing, the allow-list is saved anyway and Android opens the settings
-  /// page so the student can turn it on.
+  /// Starts the focus guard that reminds the student when a distracting app
+  /// opens. It uses usage access only. When the permission is missing, the
+  /// allow-list is saved and Android opens the usage access page.
   Future<void> _syncBlocking({Set<String>? allowed}) async {
     if (!FocusNative.isAndroid || !_running) return;
     final packages = allowed ?? HiveScope.of(context).allowedApps;
@@ -243,7 +244,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
       if (!mounted) return;
       showToast(
         context,
-        'Turn on Padhora focus blocking to close other apps.',
+        'Allow usage access for Padhora to get focus reminders.',
       );
     }
   }
@@ -327,7 +328,7 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
     showToast(
       context,
       picked.isEmpty
-          ? 'No allowed apps. All other apps close during focus.'
+          ? 'No allowed apps. Padhora reminds you about every other app.'
           : '${picked.length} app${picked.length == 1 ? '' : 's'} allowed during focus.',
     );
   }
@@ -695,16 +696,18 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
                     color: Hive.mint,
                     title: 'Allowed apps',
                     value: allowed == 0
-                        ? 'None chosen · other apps close'
-                        : '$allowed chosen · other apps close',
+                        ? 'None chosen · reminders for every app'
+                        : '$allowed chosen · reminders for other apps',
                     onTap: _chooseApps,
                   ),
                   const Divider(height: 1),
                   _SetupRow(
-                    icon: Icons.block_rounded,
+                    icon: Icons.notifications_active_outlined,
                     color: Hive.orange,
-                    title: 'Other apps',
-                    value: _blockingOn ? 'Closes while focusing' : 'Needs the permission below',
+                    title: 'Focus guard',
+                    value: _blockingOn
+                        ? 'Reminds you when another app opens'
+                        : 'Needs usage access below',
                   ),
                 ],
               ),
@@ -736,8 +739,8 @@ class _FocusTimerScreenState extends State<FocusTimerScreen>
             ),
             const SizedBox(height: 16),
             const Text(
-              'The timer keeps counting when you leave the app. Apps that are '
-              'not allowed are closed while the session runs.',
+              'The timer keeps counting when you leave the app. If a distracting '
+              'app opens, the focus guard sends a gentle reminder to come back.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.5),
             ),

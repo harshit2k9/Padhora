@@ -35,11 +35,24 @@ class EntryTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: isNow ? color.withValues(alpha: 0.09) : Hive.surface,
+        gradient: LinearGradient(
+          colors: isNow
+              ? [color.withValues(alpha: 0.16), Hive.surface]
+              : [Hive.surfaceHi.withValues(alpha: 0.55), Hive.surface],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: isNow ? color.withValues(alpha: 0.5) : Hive.line,
+          color: isNow ? color.withValues(alpha: 0.55) : Hive.line,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.14),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Material(
         color: Colors.transparent,
@@ -138,6 +151,19 @@ class EntryTile extends StatelessWidget {
                             icon: entry.isStudy
                                 ? Icons.menu_book_outlined
                                 : Icons.co_present_outlined,
+                          ),
+                          Pill(
+                            label: entry.isStudy
+                                ? 'Daily'
+                                : entry.isRepeating
+                                    ? 'Weekly'
+                                    : 'One-off',
+                            color: entry.isStudy ? Hive.study : Hive.blue,
+                            icon: entry.isStudy
+                                ? Icons.wb_sunny_outlined
+                                : entry.isRepeating
+                                    ? Icons.repeat_rounded
+                                    : Icons.event_outlined,
                           ),
                           if (entry.room.isNotEmpty)
                             Pill(

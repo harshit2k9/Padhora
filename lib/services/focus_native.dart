@@ -187,7 +187,8 @@ class FocusNative {
     }
   }
 
-  /// True when the student allowed Padhora to close other apps in focus.
+  /// True when Padhora can read which app is in front (usage access).
+  /// The focus guard uses usage stats, not an accessibility service.
   static Future<bool> blockingGranted() async {
     if (!isAndroid) return false;
     try {
@@ -197,7 +198,7 @@ class FocusNative {
     }
   }
 
-  /// Opens the Android accessibility page where app blocking is turned on.
+  /// Opens the usage access page where the focus guard is turned on.
   static Future<void> requestBlockingAccess() async {
     if (!isAndroid) return;
     try {
@@ -205,7 +206,7 @@ class FocusNative {
     } catch (_) {}
   }
 
-  /// Starts or stops closing apps that are not in [allowed].
+  /// Starts or stops the focus guard reminders for apps not in [allowed].
   static Future<void> setBlocking(bool on, Set<String> allowed) async {
     if (!isAndroid) return;
     try {
@@ -216,7 +217,7 @@ class FocusNative {
     } catch (_) {}
   }
 
-  /// Starts the foreground service that keeps the session alive.
+  /// Starts the foreground service that keeps the session and guard alive.
   static Future<void> startFocusService(DateTime endAt, String label) async {
     if (!isAndroid) return;
     try {

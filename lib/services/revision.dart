@@ -2,12 +2,14 @@ import '../models.dart';
 
 class RevisionSlot {
   final int weekday; // 1 = Monday
+  final DateTime date;
   final int startMin;
   final int endMin;
   final String topic;
 
   const RevisionSlot({
     required this.weekday,
+    required this.date,
     required this.startMin,
     required this.endMin,
     required this.topic,
@@ -45,7 +47,7 @@ List<RevisionSlot> planRevision({
     // Never plan study blocks on exam day itself.
     if (day.isAtSameMomentAs(end)) break;
 
-    final dayEntries = entries.where((e) => e.weekday == day.weekday).toList()
+    final dayEntries = entries.where((e) => e.occursOn(day)).toList()
       ..sort((a, b) => a.startMin.compareTo(b.startMin));
     var cursor = dayStartMin;
     var placed = 0;
@@ -56,6 +58,7 @@ List<RevisionSlot> planRevision({
         if (topicIndex >= pending.length) break;
         slots.add(RevisionSlot(
           weekday: day.weekday,
+          date: dateOnly(day),
           startMin: cursor,
           endMin: cursor + sessionMinutes,
           topic: pending[topicIndex++],
@@ -70,6 +73,7 @@ List<RevisionSlot> planRevision({
         topicIndex < pending.length) {
       slots.add(RevisionSlot(
         weekday: day.weekday,
+        date: dateOnly(day),
         startMin: cursor,
         endMin: cursor + sessionMinutes,
         topic: pending[topicIndex++],

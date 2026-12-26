@@ -3,7 +3,6 @@ package com.harshit.padhora
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.app.usage.UsageStatsManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -89,10 +88,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "usageAccessGranted" -> result.success(hasUsageAccess())
                     "requestUsageAccess" -> {
-                        try {
-                            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                        } catch (_: Exception) {
-                        }
+                        openUsageAccessSettings()
                         result.success(null)
                     }
                     "installedApps" -> result.success(installedApps())
@@ -101,12 +97,11 @@ class MainActivity : FlutterActivity() {
                         val days = call.argument<Int>("days") ?: 7
                         result.success(usageDaily(days))
                     }
-                    "blockingGranted" -> result.success(isBlockingServiceEnabled())
+                    // The focus guard uses usage stats, not an accessibility
+                    // service. Payment apps stay free to run their checks.
+                    "blockingGranted" -> result.success(hasUsageAccess())
                     "requestBlockingAccess" -> {
-                        try {
-                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        } catch (_: Exception) {
-                        }
+                        openUsageAccessSettings()
                         result.success(null)
                     }
                     "setBlocking" -> {
@@ -213,17 +208,19 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    /** True when the student turned on Padhora's app-blocking service. */
-    private fun isBlockingServiceEnabled(): Boolean {
-        return try {
-            val enabled = Settings.Secure.getString(
-                contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: return false
-            val target = ComponentName(this, FocusBlockService::class.java).flattenToString()
-            enabled.split(':').any { it.equals(target, ignoreCase = true) }
+    /** Opens the usage access page straight at Padhora when Android allows it. */
+    private fun openUsageAccessSettings() {
+        try {
+            val direct = Intent(
+                Settings.ACTION_USAGE_ACCESS_SETTINGS,
+                android.net.Uri.parse("package:$packageName")
+            )
+            startActivity(direct)
         } catch (_: Exception) {
-            false
+            try {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            } catch (_: Exception) {
+            }
         }
     }
 

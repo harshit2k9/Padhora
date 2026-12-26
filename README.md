@@ -13,7 +13,7 @@
 * **Join a group:** Search by name or branch and paste the invite code your class rep or group admin shared.
 
 
-* **Create a group:** Tap **Create a group**, choose a name, branch, and year, and you become that group's admin with an invite code you can share right away.
+* **Create a group:** Tap **Create a group**, enter the section, college and grad year. Padhora builds the standard name, like `Section(MCE-2) - College (DTU) - Grad Year ('30)`. You become that group's admin with an invite code you can share right away.
 
 
 * **Go solo first:** Tap **Continue without a group** to start with a personal timetable and alarms, then join a group anytime from **More → Your group**.
@@ -31,7 +31,7 @@
 
 ### Study Schedule, Alarms & Focus
 
-* **Timetable & automatic alarms:** Add classes and study blocks in **Schedule**. Study blocks ring at start time; classes ring 30 minutes before and at start time. Alarms are scheduled ahead as real OS notifications and stay active even when the app is closed or offline.
+* **Timetable & automatic alarms:** Add classes and study blocks in **Study plan**. Study blocks run every day from their start date with a topic, and ring at start time. Classes repeat weekly on chosen days from the first date (with an optional end date), and ring 30 minutes before and at start time. Edits and deletions ask whether to change only that day or every day. Alarms are scheduled ahead as real OS notifications and stay active even when the app is closed or offline.
 
 
 * **Today & Next Up:** See what is coming up next, check your week strip and day timeline, and confirm attendance (Present/Absent) with one tap when a class finishes.
@@ -40,7 +40,7 @@
 * **Focus mode:** Start a session from **More → Tools → Pomodoro focus timer** or directly from a timetable slot. Pick a 25/5 preset, a 50/10 preset or your own minutes. Focus mode turns Do Not Disturb on, keeps the screen on, plays a looping focus track (calm piano, lofi beats or soft rain, with its own volume slider), and shows a notification while the timer runs in the background. You can also pick the apps that are allowed; Padhora closes the other apps until the session stops. Save the session to earn points for your focused minutes.
 
 
-* **Screen time:** **More → Tools → Screen time** shows today's phone time, split into time in your focus-allowed apps and time in other apps. It also shows the last seven days and a daily limit for "other apps", with a warning when you go over it. It needs Android usage access; the screen shows a checklist for that permission.
+* **Screen time:** **More → Tools → Screen time** shows today's phone time, split into time in your focus-allowed apps and time in other apps. It also shows the last seven days and a daily limit for "other apps", with a warning when you go over it. It needs Android usage access; the screen shows a checklist for that permission. Focus mode uses usage stats for reminders and never uses an accessibility service, so payment apps are not blocked.
 
 * **Exam revision planner:** Open an exam, paste your syllabus topics (one per line), and automatically generate 45-minute study blocks — complete with alarms — in your open windows before exam day.
 
@@ -113,12 +113,16 @@ The three focus tracks are free to use under the CC0 1.0 licence (public domain)
 
 
 
-* **Focus mode does not mute alerts or close other apps:** Open the focus screen and check the **Permissions** card. Do Not Disturb access, the app-closing service and usage access each have an **Allow** button. Turn on **Padhora focus blocking** in the Android accessibility list for app closing.
+* **Focus mode does not mute alerts or remind you about other apps:** Open the focus screen and check the **Permissions** card. Do Not Disturb access and usage access each have an **Allow** button. Padhora does not use accessibility, so there is no “Restricted setting” to unlock. When a distracting app opens, the focus guard sends a reminder notification.
 
 * **Can't hear the focus music:** Turn the switch on in the focus screen's setup card, pick a track and raise the slider. If the slider is high and you still hear nothing, raise the phone's media volume and check that no headphones are connected.
 
 * **Alarms or notifications aren't arriving:** Make sure Notifications and Exact Alarms / Reminders are allowed in your phone's settings for Padhora, and use **More → Alarms & permissions** to test. On some phones (such as Xiaomi, Oppo, or Vivo), also allow **Autostart** and set battery usage to **Unrestricted** so background alarms are not blocked.
 
+
+* **Android says the update conflicts with an existing package:** This happens when the old APK was signed with a different key. Uninstall the very old build once, then install the new APK. From this release on, set the `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD` and `ANDROID_KEY_ALIAS` GitHub secrets so every release uses the same key and updates install cleanly.
+
+* **Old versions stop working after a release:** The app reads `version.json` from the website on start. When you release a new build, bump `version` in `pubspec.yaml`, `kAppVersionCode` in `lib/app_version.dart`, and set `minVersionCode` in `site/version.json` to the new build number. Old builds then show a blocking update screen.
 
 * **Can't join a group with an invite code:** Double-check the code with your group admin — if they recently reset the invite code, an older code will no longer work.
 

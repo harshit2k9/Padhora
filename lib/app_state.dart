@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -25,6 +26,13 @@ class AppState extends ChangeNotifier {
   /// Every group this student belongs to (the active one first).
   List<Section> myGroups = [];
   List<TimetableEntry> entries = [];
+
+  /// Occurrences hidden for one day only: entry id -> set of day keys.
+  Map<String, Set<String>> skippedDates = {};
+
+  /// One-day edits: `${entryId}|${dayKey}` -> edited slot for that day only.
+  Map<String, TimetableEntry> dayOverrides = {};
+  static const _timetableExceptionsKey = 'timetable_exceptions_';
   List<Exam> exams = [];
   List<Assignment> assignments = [];
   List<AttendanceRecord> attendance = [];
@@ -152,6 +160,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> boot() async {
     await _loadSoloMode();
+    await _loadTimetableExceptions();
     await _loadGroupFilter();
     await loadAllowedApps();
     await loadScreenTimeGoal();
@@ -182,6 +191,8 @@ class AppState extends ChangeNotifier {
     chatUnread = 0;
     soloMode = false;
     entries = [];
+    skippedDates = {};
+    dayOverrides = {};
     exams = [];
     assignments = [];
     attendance = [];
@@ -210,6 +221,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       await _loadProfile();
+      await _loadTimetableExceptions();
       await _loadEverything();
       // Keep the chat on the group the student chose, unless they left it.
       final chatTarget = (chatSectionId != null && groupIds.contains(chatSectionId))
@@ -513,7 +525,86 @@ class AppState extends ChangeNotifier {
         'room': e.room,
         'is_shared': e.isShared,
         'is_repeating': e.isRepeating,
+        'start_date': e.startDate == null ? null : dayKey(e.startDate!),
+        'end_date': e.endDate == null ? null : dayKey(e.endDate!),
       };
+
+  Future<void> _loadTimetableExceptions() async {
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) {
+      skippedDates = {};
+      dayOverrides = {};
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('$_timetableExceptionsKey$uid');
+      if (raw == null || raw.isEmpty) {
+        skippedDates = {};
+        dayOverrides = {};
+        return;
+      }
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final skipped = <String, Set<String>>{};
+      final skippedRaw = data['skipped'] as Map<String, dynamic>? ?? const {};
+      for (final entry in skippedRaw.entries) {
+        skipped[entry.key] = (entry.value as List)
+            .map((v) => v.toString())
+            .toSet();
+      }
+      final overrides = <String, TimetableEntry>{};
+      final overridesRaw = data['overrides'] as Map<String, dynamic>? ?? const {};
+      for (final entry in overridesRaw.entries) {
+        overrides[entry.key] =
+            TimetableEntry.fromMap(Map<String, dynamic>.from(entry.value as Map));
+      }
+      skippedDates = skipped;
+      dayOverrides = overrides;
+    } catch (_) {
+      skippedDates = {};
+      dayOverrides = {};
+    }
+  }
+
+  Future<void> _saveTimetableExceptions() async {
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      '$_timetableExceptionsKey$uid',
+      jsonEncode({
+        'skipped': {
+          for (final e in skippedDates.entries) e.key: e.value.toList(),
+        },
+        'overrides': {
+          for (final e in dayOverrides.entries) e.key: _entryJson(e.value),
+        },
+      }),
+    );
+  }
+
+  Future<void> _insertTimetableRows(List<Map<String, dynamic>> rows) async {
+    try {
+      await client.from('timetable').insert(rows);
+      return;
+    } catch (_) {
+      // Older databases may not have start_date/end_date yet.
+      final stripped = rows
+          .map((r) => Map<String, dynamic>.from(r)
+            ..remove('start_date')
+            ..remove('end_date'))
+          .toList();
+      try {
+        await client.from('timetable').insert(stripped);
+        return;
+      } catch (_) {
+        for (final row in stripped) {
+          await queuePending('timetable', 'insert', row);
+        }
+        rethrow;
+      }
+    }
+  }
 
   Map<String, dynamic> _examJson(Exam e) => {
         'id': e.id,
@@ -792,11 +883,15 @@ class AppState extends ChangeNotifier {
     required bool shareWithSection,
     List<int>? sectionIds,
     bool repeating = true,
+    DateTime? startDate,
+    DateTime? endDate,
   }) async {
     if (me == null) return;
     busy = true;
     notifyListeners();
     try {
+      final start = dateOnly(startDate ?? DateTime.now());
+      final days = kind == 'study' ? [start.weekday] : weekdays;
       // A shared slot can be published to every group you administer; a
       // personal slot stays with you inside the open group.
       final shared = shareWithSection && me!.sectionId != null;
@@ -807,7 +902,7 @@ class AppState extends ChangeNotifier {
           ? (chosen.isEmpty ? <int?>[me!.sectionId] : chosen.map<int?>((id) => id).toList())
           : <int?>[me!.sectionId];
       final rows = <Map<String, dynamic>>[];
-      for (final day in weekdays) {
+      for (final day in days) {
         for (final target in targets) {
           rows.add({
             'owner_id': shared ? null : me!.id,
@@ -820,19 +915,14 @@ class AppState extends ChangeNotifier {
             'kind': kind,
             'room': room.trim(),
             'is_shared': shared,
-            'is_repeating': repeating,
+            // Only classes can be weekly repeating. Study blocks run daily.
+            'is_repeating': kind == 'class' ? repeating : false,
+            'start_date': dayKey(start),
+            'end_date': endDate == null ? null : dayKey(dateOnly(endDate)),
           });
         }
       }
-      try {
-        await client.from('timetable').insert(rows);
-      } catch (_) {
-        // Keep the write for the next reconnect instead of losing it.
-        for (final row in rows) {
-          await queuePending('timetable', 'insert', row);
-        }
-        rethrow;
-      }
+      await _insertTimetableRows(rows);
       await _loadEverything();
       await _refreshPoints();
       await _rescheduleAlarms();
@@ -853,6 +943,8 @@ class AppState extends ChangeNotifier {
     required String kind,
     required String room,
     bool? repeating,
+    DateTime? startDate,
+    DateTime? endDate,
   }) async {
     if (me == null) return;
     final row = <String, dynamic>{
@@ -863,7 +955,10 @@ class AppState extends ChangeNotifier {
       'end_min': endMin,
       'kind': kind,
       'room': room.trim(),
-      if (repeating != null) 'is_repeating': repeating,
+      'is_repeating': kind == 'class' ? (repeating ?? true) : false,
+      if (startDate != null) 'start_date': dayKey(dateOnly(startDate)),
+      if (startDate != null)
+        'end_date': endDate == null ? null : dayKey(dateOnly(endDate)),
     };
     busy = true;
     notifyListeners();
@@ -871,12 +966,23 @@ class AppState extends ChangeNotifier {
       try {
         await client.from('timetable').update(row).eq('id', id);
       } catch (_) {
-        await queuePending('timetable', 'update', {
-          'match': {'id': id},
-          'row': row,
-        });
-        rethrow;
+        final stripped = Map<String, dynamic>.from(row)
+          ..remove('start_date')
+          ..remove('end_date');
+        try {
+          await client.from('timetable').update(stripped).eq('id', id);
+        } catch (_) {
+          await queuePending('timetable', 'update', {
+            'match': {'id': id},
+            'row': stripped,
+          });
+          rethrow;
+        }
       }
+      // Editing all occurrences clears per-day exceptions for this series.
+      skippedDates.remove(id);
+      dayOverrides.removeWhere((key, _) => key.startsWith('$id|'));
+      await _saveTimetableExceptions();
       await _loadEverything();
       await _rescheduleAlarms();
       unawaited(_syncWidget());
@@ -886,6 +992,35 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Edits one day of a repeating slot without touching the other days.
+  Future<void> updateEntryOccurrence(
+    TimetableEntry entry,
+    DateTime date, {
+    required String subject,
+    required String topic,
+    required int startMin,
+    required int endMin,
+    required String kind,
+    required String room,
+  }) async {
+    final key = '${entry.id}|${dayKey(date)}';
+    dayOverrides[key] = entry.copyWith(
+      subject: subject.trim(),
+      topic: topic.trim(),
+      weekday: date.weekday,
+      startMin: startMin,
+      endMin: endMin,
+      kind: kind,
+      room: room.trim(),
+    );
+    skippedDates[entry.id]?.remove(dayKey(date));
+    await _saveTimetableExceptions();
+    entries = [...entries];
+    notifyListeners();
+    await _rescheduleAlarms();
+    unawaited(_syncWidget());
+  }
+
   Future<void> deleteEntry(String id) async {
     try {
       await client.from('timetable').delete().eq('id', id);
@@ -893,8 +1028,24 @@ class AppState extends ChangeNotifier {
       await queuePending('timetable', 'delete', {'id': id});
     }
     entries = entries.where((e) => e.id != id).toList();
+    skippedDates.remove(id);
+    dayOverrides.removeWhere((key, _) => key.startsWith('$id|'));
+    await _saveTimetableExceptions();
     notifyListeners();
     await _rescheduleAlarms();
+    unawaited(_syncWidget());
+  }
+
+  /// Removes one day of a repeating slot only.
+  Future<void> deleteEntryOccurrence(TimetableEntry entry, DateTime date) async {
+    final key = dayKey(date);
+    skippedDates.putIfAbsent(entry.id, () => <String>{}).add(key);
+    dayOverrides.remove('${entry.id}|$key');
+    await _saveTimetableExceptions();
+    entries = [...entries];
+    notifyListeners();
+    await _rescheduleAlarms();
+    unawaited(_syncWidget());
   }
 
   Future<bool> toggleComplete(TimetableEntry entry, DateTime date) async {
@@ -1104,7 +1255,8 @@ class AppState extends ChangeNotifier {
     try {
       final now = DateTime.now();
       final nowMin = now.hour * 60 + now.minute;
-      final finished = entries.where((e) => e.kind == 'class' && e.endMin <= nowMin).toList();
+      final finished =
+          entriesForDate(now).where((e) => e.kind == 'class' && e.endMin <= nowMin).toList();
       if (finished.isEmpty) return;
       final today = dayKey(now);
       final marked = attendance
@@ -1408,7 +1560,7 @@ class AppState extends ChangeNotifier {
       entries: entries,
     );
     if (slots.isEmpty) return 0;
-    final inserted = await client.from('timetable').insert(slots
+    final rows = slots
         .map((s) => {
               'owner_id': me!.id,
               'section_id': me!.sectionId,
@@ -1420,9 +1572,24 @@ class AppState extends ChangeNotifier {
               'kind': 'study',
               'room': '',
               'is_shared': false,
-              'is_repeating': true,
+              'is_repeating': false,
+              'start_date': dayKey(s.date),
+              'end_date': dayKey(s.date),
             })
-        .toList()).select();
+        .toList();
+    List<Map<String, dynamic>> inserted;
+    try {
+      final res = await client.from('timetable').insert(rows).select();
+      inserted = res.map((r) => Map<String, dynamic>.from(r)).toList();
+    } catch (_) {
+      final stripped = rows
+          .map((r) => Map<String, dynamic>.from(r)
+            ..remove('start_date')
+            ..remove('end_date'))
+          .toList();
+      final res = await client.from('timetable').insert(stripped).select();
+      inserted = res.map((r) => Map<String, dynamic>.from(r)).toList();
+    }
     for (var i = 0; i < inserted.length && i < pending.length; i++) {
       try {
         await client
@@ -1866,6 +2033,11 @@ class AppState extends ChangeNotifier {
       entries: entries,
       assignments: assignments,
       exams: exams,
+      skipped: {
+        for (final e in skippedDates.entries)
+          for (final d in e.value) '${e.key}|$d': true,
+      },
+      overrides: dayOverrides,
     );
     notifyListeners();
   }
@@ -1873,11 +2045,25 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------ getters
   DateTime get today => DateTime.now();
 
-  List<TimetableEntry> get todayEntries {
-    final list = visibleEntries.where((e) => e.weekday == DateTime.now().weekday).toList()
-      ..sort((a, b) => a.startMin.compareTo(b.startMin));
-    return list;
+  /// Effective slots for [date]: start/end dates, weekly or daily repeats,
+  /// one-day skips and one-day edits are all applied here.
+  List<TimetableEntry> entriesForDate(DateTime date) {
+    final key = dayKey(date);
+    final out = <TimetableEntry>[];
+    for (final e in visibleEntries) {
+      final override = dayOverrides['${e.id}|$key'];
+      if (override != null) {
+        out.add(override);
+        continue;
+      }
+      if (skippedDates[e.id]?.contains(key) ?? false) continue;
+      if (e.occursOn(date)) out.add(e);
+    }
+    out.sort((a, b) => a.startMin.compareTo(b.startMin));
+    return out;
   }
+
+  List<TimetableEntry> get todayEntries => entriesForDate(DateTime.now());
 
   bool isCompleted(TimetableEntry entry, [DateTime? date]) {
     final key = dayKey(date ?? DateTime.now());
@@ -1896,9 +2082,11 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  List<TimetableEntry> entriesFor(int weekday) =>
-      visibleEntries.where((e) => e.weekday == weekday).toList()
-        ..sort((a, b) => a.startMin.compareTo(b.startMin));
+  /// Slots for a weekday in the current week (kept for older callers).
+  List<TimetableEntry> entriesFor(int weekday) {
+    final monday = startOfWeek();
+    return entriesForDate(monday.add(Duration(days: weekday - 1)));
+  }
 
   List<Exam> get upcomingExams {
     final now = DateTime.now();
@@ -2044,9 +2232,12 @@ class AppState extends ChangeNotifier {
     return out;
   }
 
-  /// Minutes of timetable slots planned for a normal week.
-  int get plannedMinutesThisWeek =>
-      entries.fold(0, (sum, e) => sum + (e.endMin - e.startMin));
+  /// Minutes of timetable slots planned for a normal week. Daily study
+  /// blocks count once for each day of the week.
+  int get plannedMinutesThisWeek => entries.fold(
+      0,
+      (sum, e) =>
+          sum + (e.endMin - e.startMin) * (e.isStudy ? 7 : 1));
 
   /// Minutes of slots marked done at least once during this week.
   int get completedSlotMinutesThisWeek {
@@ -2073,7 +2264,9 @@ class AppState extends ChangeNotifier {
   List<SubjectHours> get subjectHours {
     final planned = <String, int>{};
     for (final e in entries) {
-      planned[e.subject] = (planned[e.subject] ?? 0) + (e.endMin - e.startMin);
+      final perWeek = e.endMin - e.startMin;
+      planned[e.subject] =
+          (planned[e.subject] ?? 0) + perWeek * (e.isStudy ? 7 : 1);
     }
     final focused = <String, int>{};
     for (final s in thisWeekFocus) {

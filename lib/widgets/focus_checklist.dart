@@ -4,9 +4,13 @@ import '../services/focus_native.dart';
 import '../theme.dart';
 import 'common.dart';
 
-/// The three Android permissions focus mode needs, with one button each.
-/// Shown on the focus screen and on the screen-time screen so a missing
-/// permission never looks like a broken feature.
+/// The Android permissions focus mode and screen time need. Shown on the
+/// focus screen and on the screen-time screen so a missing permission never
+/// looks like a broken feature.
+///
+/// Padhora does not use an accessibility service. That means no restricted
+/// setting to unlock, and payment apps are not blocked while Padhora is
+/// installed.
 class FocusPermissionsCard extends StatefulWidget {
   const FocusPermissionsCard({super.key});
 
@@ -18,7 +22,6 @@ class _FocusPermissionsCardState extends State<FocusPermissionsCard>
     with WidgetsBindingObserver {
   bool _loading = true;
   bool _dnd = false;
-  bool _blocking = false;
   bool _usage = false;
 
   @override
@@ -42,12 +45,10 @@ class _FocusPermissionsCardState extends State<FocusPermissionsCard>
   Future<void> _load() async {
     if (!FocusNative.isAndroid) return;
     final dnd = await FocusNative.dndGranted();
-    final blocking = await FocusNative.blockingGranted();
     final usage = await FocusNative.usageAccessGranted();
     if (!mounted) return;
     setState(() {
       _dnd = dnd;
-      _blocking = blocking;
       _usage = usage;
       _loading = false;
     });
@@ -62,7 +63,7 @@ class _FocusPermissionsCardState extends State<FocusPermissionsCard>
   @override
   Widget build(BuildContext context) {
     if (!FocusNative.isAndroid) return const SizedBox.shrink();
-    final ready = [_dnd, _blocking, _usage].where((v) => v).length;
+    final ready = [_dnd, _usage].where((v) => v).length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -70,7 +71,7 @@ class _FocusPermissionsCardState extends State<FocusPermissionsCard>
         SectionLabel(
           'Permissions',
           trailing: Text(
-            _loading ? 'Checking…' : '$ready of 3 ready',
+            _loading ? 'Checking…' : '$ready of 2 ready',
             style: const TextStyle(color: Hive.muted, fontSize: 10.5),
           ),
         ),
@@ -93,25 +94,11 @@ class _FocusPermissionsCardState extends State<FocusPermissionsCard>
               ),
               const Divider(height: 1),
               _PermissionRow(
-                icon: Icons.block_rounded,
-                color: Hive.orange,
-                title: 'Close other apps',
-                ready: _blocking,
-                hint: 'Closes apps that are not allowed during focus.',
-                onAsk: _loading
-                    ? null
-                    : () => _ask(
-                          FocusNative.requestBlockingAccess,
-                          'Turn on Padhora focus blocking, then come back.',
-                        ),
-              ),
-              const Divider(height: 1),
-              _PermissionRow(
                 icon: Icons.bar_chart_rounded,
                 color: Hive.blue,
                 title: 'Usage access',
                 ready: _usage,
-                hint: 'Reads how many minutes each app was open.',
+                hint: 'Reads screen time and sends focus reminders. No accessibility access needed.',
                 onAsk: _loading
                     ? null
                     : () => _ask(
@@ -121,6 +108,12 @@ class _FocusPermissionsCardState extends State<FocusPermissionsCard>
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Padhora does not use accessibility. There is no “Restricted setting” to unlock, '
+          'and payment apps are not blocked.',
+          style: TextStyle(color: Hive.muted, fontSize: 10.5, height: 1.45),
         ),
       ],
     );

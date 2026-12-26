@@ -3,10 +3,14 @@
 const Views = { mount: {} };
 
 function pageHead(title, subtitle, action = '') {
-  return `<div class="page-head between">
-    <div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>
-    <div class="row">${action}</div>
-  </div>`;
+  return `<header class="page-head">
+    <div class="page-head-copy">
+      <span class="page-eyebrow"><i></i> PADHORA <b>/</b> STUDENT SPACE</span>
+      <h1>${esc(title)}</h1>
+      <p>${esc(subtitle)}</p>
+    </div>
+    <div class="row page-head-actions">${action}</div>
+  </header>`;
 }
 
 function slotHtml(entry, key, options = {}) {
@@ -25,9 +29,9 @@ function slotHtml(entry, key, options = {}) {
           ? `<button class="btn small-btn soft" data-attend="${esc(entry.subject)}" data-key="${key}">Present</button>
              <button class="btn small-btn ghost" data-absent="${esc(entry.subject)}" data-key="${key}">Absent</button>`
           : `<button class="btn small-btn ${done ? 'done-pill' : 'soft'}" data-complete="${esc(entry.id)}" data-key="${key}">${done ? '✓ Done' : 'Mark done'}</button>`}
-        ${canEdit ? `<button class="btn small-btn ghost" data-edit-entry="${esc(entry.id)}">Edit</button>` : ''}
+        ${canEdit ? `<button class="btn small-btn ghost" data-edit-entry="${esc(entry.id)}" data-key="${key}">Edit</button>` : ''}
         ${!options.attendance ? `<button class="btn small-btn ghost" data-focus-entry="${esc(entry.id)}">Focus</button>` : ''}
-        ${canDelete ? `<button class="btn small-btn ghost" data-del-entry="${esc(entry.id)}" title="Delete slot">🗑</button>` : ''}
+        ${canDelete ? `<button class="btn small-btn ghost" data-del-entry="${esc(entry.id)}" data-key="${key}" title="Delete slot">🗑</button>` : ''}
       </div>
     </div>
   </div>`;
@@ -113,7 +117,7 @@ function wireSlotActions() {
   $$('[data-complete]').forEach((b) => b.onclick = () => toggleComplete(b.dataset.complete, b.dataset.key));
   $$('[data-edit-entry]').forEach((b) => b.onclick = () => {
     const entry = S.entries.find((e) => e.id === b.dataset.editEntry);
-    if (entry) openEntryModal(entry);
+    if (entry) openEntryModal(entry, b.dataset.key || null);
   });
   $$('[data-focus-entry]').forEach((b) => b.onclick = () => {
     S.focusEntryId = b.dataset.focusEntry;
@@ -121,7 +125,8 @@ function wireSlotActions() {
     render();
   });
   $$('[data-del-entry]').forEach((b) => b.onclick = () => {
-    if (confirm('Delete this slot? Points from completed runs are taken back.')) deleteEntry(b.dataset.delEntry);
+    const entry = S.entries.find((e) => e.id === b.dataset.delEntry);
+    if (entry) askDeleteEntry(entry, b.dataset.key || selectedDateKey());
   });
 }
 
@@ -290,6 +295,10 @@ Views.focus = () => {
         <button class="btn ghost" data-focus-reset>Reset</button>
         <button class="btn soft" data-focus-save>Save session</button>
       </div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap">
+        <button class="btn ghost small-btn" style="flex:1" data-focus-pip>${f.pipWin ? 'Floating timer open' : 'Float timer (picture-in-picture)'}</button>
+      </div>
+      <div class="tiny muted" style="margin-top:8px">The floating timer stays on top of other windows while you study. Needs Chrome or Edge on desktop.</div>
       ${entry ? `<button class="btn ghost small-btn" style="margin-top:10px" data-focus-clear>Clear slot link</button>` : ''}
     </div>
     <div class="section-title">Focus music</div>
@@ -327,8 +336,9 @@ Views.mount.focus = () => {
   });
   $$('[data-focus-start]').forEach((b) => b.onclick = () => {
     if (S.focus.running) { focusPause(); b.textContent = 'Start'; }
-    else { focusStart(); b.textContent = 'Pause'; }
+    else { focusStart(); focusPipOpen(); }
   });
+  $$('[data-focus-pip]').forEach((b) => b.onclick = () => { focusPipOpen(); });
   $$('[data-focus-reset]').forEach((b) => b.onclick = focusReset);
   $$('[data-focus-save]').forEach((b) => b.onclick = () => saveFocusSession());
   $$('[data-focus-clear]').forEach((b) => b.onclick = () => { S.focusEntryId = null; render(); });
@@ -369,7 +379,7 @@ function searchResultsHtml() {
   const groups = [
     ['Timetable', visibleEntries().filter((e) => hit(e.subject) || hit(e.topic) || hit(e.room)).map((e) => ({
       title: e.subject + (e.topic ? ` · ${e.topic}` : ''),
-      sub: `${WEEK_FULL[asInt(e.weekday) - 1]} · ${fmtRange(asInt(e.start_min), asInt(e.end_min))}`,
+      sub: `${entrySummary(e)} · ${fmtRange(asInt(e.start_min), asInt(e.end_min))}`,
       view: 'schedule',
     }))],
     ['Exams', S.exams.filter((e) => hit(e.subject) || hit(e.title) || hit(e.room)).map((e) => ({
@@ -430,24 +440,45 @@ Views.mount.search = () => {
 /* ----------------------------------------------------------------- chat */
 Views.section = () => {
   if (!S.active) {
-    return `${pageHead('Section chat', 'Chat lives in a group')}
-      <div class="empty"><div class="big">💬</div><b>Chat lives in a group</b>Join a group and this tab fills up.<div style="margin-top:16px"><button class="btn" data-view="groups">Find your group</button></div></div>`;
+    return `${pageHead('Section chat', 'Your class community, in one place')}
+      <div class="chat-empty-state">
+        <div class="chat-empty-icon">✦</div>
+        <div class="chat-empty-copy"><span class="eyebrow">PADHORA COMMUNITY</span><h2>Your people are one group away.</h2><p>Join a section to share doubts, notes, PYQs and important updates with classmates.</p><button class="btn" data-view="groups">Explore groups <span aria-hidden="true">→</span></button></div>
+      </div>`;
   }
   const members = S.active.member_count || groupMembers().length;
-  const chips = S.groups.length > 1 ? `<div class="wrap" style="margin-bottom:12px">${S.groups.map((g) => `
-    <button class="chip ${g.id === S.chatId ? 'active' : ''}" data-chat="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
-  return `${pageHead(S.active.name, `${members} members · live chat`)}
-    ${chips}
-    <div class="chat-wrap">
-      <div class="chat-scroll" id="chat-scroll">${chatMessagesHtml()}</div>
-      <form class="chat-input" id="chat-form">
-        <label class="icon-btn" title="Attach file" style="cursor:pointer">📎
-          <input type="file" id="chat-file" class="hidden">
-        </label>
-        <input id="chat-text" class="grow" placeholder="Message ${esc(S.active.name)}…" autocomplete="off">
-        <button class="icon-btn" type="submit" style="background:var(--primary);border:0;color:#fff">↑</button>
-      </form>
-    </div>`;
+  const groups = S.groups.map((g) => `
+    <button class="chat-group-item ${g.id === S.chatId ? 'active' : ''}" data-chat="${g.id}">
+      <span class="chat-group-avatar">${esc(String(g.name || 'G').trim().slice(0,1).toUpperCase())}</span>
+      <span class="chat-group-meta"><b>${esc(g.name)}</b><small>${g.id === S.chatId ? 'Currently open' : 'Open conversation'}</small></span>
+      <span class="chat-group-arrow">›</span>
+    </button>`).join('');
+  const initial = String(S.active.name || 'S').trim().slice(0,1).toUpperCase();
+  return `${pageHead('Section chat', 'Stay connected with your classmates')}
+    <section class="chat-workspace">
+      <aside class="chat-rail">
+        <div class="chat-rail-head"><span class="eyebrow">YOUR COMMUNITY</span><span class="chat-count">${S.groups.length} ${S.groups.length === 1 ? 'group' : 'groups'}</span></div>
+        <div class="chat-group-list">${groups}</div>
+        <button class="chat-discover" data-view="groups"><span>＋</span> Discover groups</button>
+        <div class="chat-rail-note"><span class="chat-note-icon">✧</span><div><b>Study better together</b><small>Share resources and help each other move forward.</small></div></div>
+      </aside>
+      <section class="chat-main">
+        <header class="chat-room-head">
+          <div class="chat-room-identity">
+            <span class="chat-room-avatar">${esc(initial)}</span>
+            <div><h2>${esc(S.active.name)}</h2><p><span class="chat-live-dot"></span>${members} members <span class="chat-head-sep">·</span> Section conversation</p></div>
+          </div>
+          <div class="chat-room-actions"><span class="chat-secure-label"><span>✦</span> Your section</span></div>
+        </header>
+        <div class="chat-guidance"><span>✧</span><p>Welcome to your section space. Keep conversations helpful, respectful and focused on learning.</p></div>
+        <div class="chat-scroll" id="chat-scroll">${chatMessagesHtml()}</div>
+        <form class="chat-input" id="chat-form">
+          <label class="chat-attach" title="Attach study material" aria-label="Attach study material">＋<input type="file" id="chat-file" class="hidden"></label>
+          <div class="chat-compose-field"><input id="chat-text" class="grow" placeholder="Write a message to your section…" autocomplete="off" aria-label="Write a message"><span class="chat-compose-hint">Enter to send · Shift + Enter for a new line</span></div>
+          <button class="chat-send" type="submit" aria-label="Send message"><span>↑</span></button>
+        </form>
+      </section>
+    </section>`;
 };
 Views.mount.section = () => {
   const scroll = $('#chat-scroll');
@@ -711,7 +742,7 @@ function openDoubt(id) {
       const who = S.people.find((p) => p.id === a.user_id) || {};
       const isAccepted = a.id === d.accepted_answer_id;
       return `<div class="card tight" style="margin-bottom:8px;${isAccepted ? 'border-color:var(--mint)' : ''}">
-        <div class="tiny" style="color:${who.color || '#7c5cff'}">${esc(who.name || 'Student')}${isAccepted ? ' · accepted answer' : ''}</div>
+        <div class="tiny" style="color:${who.color || '#4c8dff'}">${esc(who.name || 'Student')}${isAccepted ? ' · accepted answer' : ''}</div>
         <div class="small" style="margin-top:3px">${esc(a.body)}</div>
         ${canAccept && !isAccepted ? `<button class="btn small-btn soft" style="margin-top:8px" data-accept="${a.id}">Accept answer</button>` : ''}
       </div>`;
@@ -1047,52 +1078,184 @@ function copyText(text) {
 }
 
 /* ---------------------------------------------------------------- modals */
-function openEntryModal(entry = null) {
+function entrySummary(entry) {
+  if (entry.kind === 'study') {
+    return entry.start_date ? `Every day from ${prettyDate(entry.start_date)}` : 'Every day';
+  }
+  if (entry.is_repeating === false) {
+    return entry.start_date ? `${prettyDate(entry.start_date)} only` : WEEK_FULL[asInt(entry.weekday) - 1];
+  }
+  return `${WEEK_FULL[asInt(entry.weekday) - 1]} · weekly`;
+}
+
+/// Asks the student to apply an edit to one day or to every day of a series.
+function askEditScope(entry, key) {
+  const dateLabel = parseDay(key).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const body = entry.kind === 'study'
+    ? `This study block runs every day. You can change only ${dateLabel} or every day from its start date.`
+    : `This class repeats. You can change only ${dateLabel} or the whole series.`;
+  return new Promise((resolve) => {
+    const host = $('#modal-root');
+    const overlay = document.createElement('div');
+    overlay.innerHTML = `<div class="modal-back" style="z-index:70"><div class="modal">
+      <h3>Apply this change to…</h3>
+      <p class="small muted" style="margin-bottom:14px">${esc(body)}</p>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-edit-scope="cancel">Keep editing</button>
+        <button class="btn soft" type="button" data-edit-scope="day">This day only</button>
+        <button class="btn" type="button" data-edit-scope="all">All days</button>
+      </div>
+    </div></div>`;
+    const el = overlay.firstElementChild;
+    host.appendChild(el);
+    const finish = (value) => { el.remove(); resolve(value); };
+    el.querySelectorAll('[data-edit-scope]').forEach((b) => {
+      b.onclick = () => finish(b.dataset.editScope === 'cancel' ? null : b.dataset.editScope);
+    });
+    el.addEventListener('click', (ev) => { if (ev.target === el) finish(null); });
+  });
+}
+
+/// Asks whether to remove one day or every day of a series.
+function askDeleteEntry(entry, key) {
+  const series = isSeriesEntry(entry);
+  const dateLabel = parseDay(key).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const body = series
+    ? (entry.kind === 'study'
+      ? `This study block runs every day. Remove only ${dateLabel} or every day?`
+      : `This class repeats. Remove only ${dateLabel} or the whole series?`)
+    : 'This one-off slot will be removed.';
+  openModal(`<h3>${entry.kind === 'study' ? 'Remove study block?' : 'Remove class?'}</h3>
+    <p class="small" style="margin-bottom:8px">${esc(entry.subject)} · ${fmtRange(asInt(entry.start_min), asInt(entry.end_min))}${entry.topic ? ' · ' + esc(entry.topic) : ''}</p>
+    <p class="small muted" style="margin-bottom:8px">${esc(body)}${entry.is_shared ? ' Shared section slots disappear for everyone.' : ''}</p>
+    <p class="tiny muted" style="margin-bottom:12px">Points from completed runs are taken back.</p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close="1">Keep</button>
+      ${series ? '<button class="btn soft" type="button" data-del-scope="day">This day only</button>' : ''}
+      <button class="btn" type="button" data-del-scope="all" style="background:var(--danger)">${series ? 'All days' : 'Remove'}</button>
+    </div>`);
+  $$('[data-del-scope]').forEach((b) => b.onclick = () => {
+    if (b.dataset.delScope === 'day') deleteEntryOccurrence(entry, key);
+    else deleteEntry(entry.id);
+  });
+}
+
+function openEntryModal(entry = null, occurrenceKey = null) {
   const editing = Boolean(entry);
   if (!editing && !S.active && !S.me.section_id) {
     toast('Join a group first, or keep a solo schedule from the Groups tab.', true);
     return;
   }
   const canShare = !editing && S.active && S.active.role === 'admin';
-  const defaultDay = entry ? asInt(entry.weekday) : selectedWeekDay();
+  const baseKey = occurrenceKey || selectedDateKey();
+  const startDateValue = entry
+    ? (entry.start_date ? String(entry.start_date).slice(0, 10) : baseKey)
+    : baseKey;
+  const endDateValue = entry && entry.end_date ? String(entry.end_date).slice(0, 10) : '';
+  const kindValue = entry ? (entry.kind || 'class') : 'study';
+  const repeatingValue = entry ? entry.is_repeating !== false : true;
   const startValue = entry ? toTimeValue(asInt(entry.start_min)) : '09:00';
   const endValue = entry ? toTimeValue(asInt(entry.end_min)) : '10:00';
-  const isStudy = entry && entry.kind === 'study';
-  const daysHtml = editing
-    ? `<select name="day">${WEEK_FULL.map((d, i) => `<option value="${i + 1}" ${i + 1 === defaultDay ? 'selected' : ''}>${d}</option>`).join('')}</select>`
-    : `<div class="wrap">${WEEK.map((d, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" name="day" value="${i + 1}" ${i + 1 === defaultDay ? 'checked' : ''} style="width:auto;margin-right:4px">${d}</label>`).join('')}</div>`;
-  openModal(`<h3>${editing ? 'Edit timetable slot' : 'Add a slot'}</h3>
+  const startWeekday = weekdayIndex(parseDay(startDateValue)) + 1;
+  const selectedDays = new Set([entry ? asInt(entry.weekday) : startWeekday]);
+  const daysHtml = WEEK.map((d, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" name="day" value="${i + 1}" ${selectedDays.has(i + 1) ? 'checked' : ''} style="width:auto;margin-right:4px">${d}</label>`).join('');
+  openModal(`<h3>${editing ? 'Edit study slot' : 'Plan a study slot'}</h3>
+    <p class="tiny muted" id="entry-kind-note" style="margin-bottom:8px"></p>
     <form id="entry-form">
       <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. Operating Systems" value="${esc(entry ? entry.subject : '')}"></label>
-      <label class="field"><span>Topic (optional)</span><input name="topic" placeholder="e.g. Deadlocks" value="${esc(entry && entry.topic ? entry.topic : '')}"></label>
-      <label class="field"><span>${editing ? 'Day' : 'Days'}</span>${daysHtml}</label>
+      <label class="field"><span id="entry-topic-label">Topic</span><input name="topic" placeholder="e.g. Deadlocks" value="${esc(entry && entry.topic ? entry.topic : '')}"></label>
+      <label class="field"><span>Kind</span><select name="kind" id="entry-kind"><option value="study" ${kindValue === 'study' ? 'selected' : ''}>Study block</option><option value="class" ${kindValue === 'class' ? 'selected' : ''}>Class</option></select></label>
+      <div class="row" style="gap:10px">
+        <label class="field grow"><span id="entry-start-label">Starts from</span><input name="startDate" id="entry-start-date" type="date" required value="${esc(startDateValue)}"></label>
+        <label class="field grow"><span id="entry-end-label">Runs until</span><input name="endDate" id="entry-end-date" type="date" value="${esc(endDateValue)}"></label>
+      </div>
+      <div id="entry-class-options">
+        <label class="field"><span>Repeat weekly</span>
+          <label class="chip" style="cursor:pointer"><input type="checkbox" name="repeating" id="entry-repeating" ${repeatingValue ? 'checked' : ''} style="width:auto;margin-right:6px">Same class every week</label></label>
+        <label class="field" id="entry-days-field"><span>${editing ? 'Day' : 'Repeat on these days'}</span><div class="wrap" id="entry-day-chips">${daysHtml}</div></label>
+      </div>
       <div class="row" style="gap:10px">
         <label class="field grow"><span>Start</span><input name="start" type="time" value="${esc(startValue)}" required></label>
         <label class="field grow"><span>End</span><input name="end" type="time" value="${esc(endValue)}" required></label>
       </div>
-      <div class="row" style="gap:10px">
-        <label class="field grow"><span>Kind</span><select name="kind"><option value="class" ${isStudy ? '' : 'selected'}>Class</option><option value="study" ${isStudy ? 'selected' : ''}>Study block</option></select></label>
-        <label class="field grow"><span>Room (optional)</span><input name="room" placeholder="e.g. B-204" value="${esc(entry && entry.room ? entry.room : '')}"></label>
-      </div>
+      <label class="field"><span>Room (optional)</span><input name="room" placeholder="e.g. B-204" value="${esc(entry && entry.room ? entry.room : '')}"></label>
       ${canShare ? `<label class="field"><span>Share with section</span>
         <label class="chip" style="cursor:pointer"><input type="checkbox" name="shared" style="width:auto;margin-right:6px">Every member gets this class</label></label>` : ''}
-      ${editing ? '<p class="tiny muted" style="margin-bottom:4px">Changes apply to this weekly slot.</p>' : ''}
+      <p class="tiny muted" id="entry-save-note" style="margin-bottom:6px"></p>
       <div class="modal-actions"><button class="btn grow" type="submit">${editing ? 'Save changes' : 'Add slot'}</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
     </form>`);
-  $('#entry-form').onsubmit = (e) => {
+  const kindEl = $('#entry-kind');
+  const repeatingEl = $('#entry-repeating');
+  const startEl = $('#entry-start-date');
+  const endEl = $('#entry-end-date');
+  const dayInputs = () => $$('#entry-day-chips input[name="day"]');
+  const syncForm = () => {
+    const isStudy = kindEl.value === 'study';
+    const repeating = repeatingEl.checked;
+    $('#entry-class-options').classList.toggle('hidden', isStudy);
+    $('#entry-days-field').classList.toggle('hidden', !(!isStudy && repeating));
+    $('#entry-kind-note').textContent = isStudy
+      ? 'Study blocks run every day from the start date. Add a topic so you know what to study.'
+      : (repeating
+        ? 'Classes repeat weekly from the start date. Pick the days and an optional end date.'
+        : 'One-off class: it shows only on its first day.');
+    $('#entry-topic-label').textContent = isStudy ? 'Topic (important)' : 'Topic (optional)';
+    $('#entry-start-label').textContent = isStudy ? 'Starts from' : 'First day';
+    $('#entry-end-label').textContent = isStudy ? 'Runs until' : (repeating ? 'Repeat until' : 'Ends on');
+    if (isStudy || !repeating) {
+      const wd = weekdayIndex(parseDay(startEl.value || startDateValue)) + 1;
+      dayInputs().forEach((c) => { c.checked = asInt(c.value) === wd; });
+    }
+    $('#entry-save-note').textContent = editing
+      ? (isSeriesEntry(entry) ? 'You can choose this day only on save.' : 'Changes apply to this slot.')
+      : 'Study blocks are daily. Classes can repeat every week or run once.';
+  };
+  kindEl.onchange = syncForm;
+  repeatingEl.onchange = syncForm;
+  startEl.onchange = () => {
+    if (endEl.value && endEl.value < startEl.value) endEl.value = '';
+    syncForm();
+  };
+  dayInputs().forEach((c) => c.onchange = () => {
+    if (editing && c.checked) dayInputs().forEach((o) => { if (o !== c) o.checked = false; });
+  });
+  syncForm();
+  $('#entry-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const days = editing ? [asInt(f.get('day')) || defaultDay] : f.getAll('day').map(Number);
+    const subject = (f.get('subject') || '').trim();
+    if (!subject) { toast('Give the slot a subject first.', true); return; }
+    const kind = f.get('kind');
+    const startDate = f.get('startDate') || startDateValue;
+    const endDate = f.get('endDate') || '';
+    const repeating = kind === 'class' ? Boolean(f.get('repeating')) : false;
+    const startWeekday = weekdayIndex(parseDay(startDate)) + 1;
+    let days = f.getAll('day').map(Number);
+    if (kind === 'study' || !repeating) days = [startWeekday];
     if (!days.length) { toast('Pick at least one day.', true); return; }
     const startMin = toMin(f.get('start')), endMin = toMin(f.get('end'));
     if (endMin <= startMin) { toast('End time must be after the start.', true); return; }
+    if (endDate && endDate < startDate) { toast('End date must be on or after the start date.', true); return; }
     const data = {
-      subject: f.get('subject').trim(), topic: (f.get('topic') || '').trim(), weekdays: days,
-      startMin, endMin, kind: f.get('kind'), room: (f.get('room') || '').trim(),
-      shared: Boolean(f.get('shared')),
+      subject, topic: (f.get('topic') || '').trim(), weekdays: days,
+      startMin, endMin, kind, room: (f.get('room') || '').trim(),
+      shared: Boolean(f.get('shared')), repeating, startDate, endDate: endDate || null,
     };
     if (editing) {
-      updateEntry(entry.id, { ...data, weekday: days[0] });
+      let scope = 'all';
+      if (isSeriesEntry(entry) && occurrenceKey) {
+        const picked = await askEditScope(entry, occurrenceKey);
+        if (!picked) return;
+        scope = picked;
+      }
+      if (scope === 'day') {
+        updateEntryOccurrence(entry, occurrenceKey, data);
+      } else {
+        updateEntry(entry.id, {
+          ...data,
+          weekday: kind === 'study' ? startWeekday : (repeating ? days[0] : startWeekday),
+        });
+      }
     } else {
       addEntry(data);
     }
@@ -1218,21 +1381,27 @@ function openDoubtModal() {
 
 function openCreateGroupModal() {
   openModal(`<h3>Create a group</h3>
+    <p class="muted small" style="margin-bottom:10px">Standard name: <b>Section(MCE-2) - College (DTU) - Grad Year ('30)</b></p>
     <form id="create-group-form">
-      <label class="field"><span>Group name</span><input name="name" required placeholder="e.g. CSE 3B"></label>
-      <div class="row" style="gap:10px">
-        <label class="field grow"><span>Branch</span><input name="branch" placeholder="CSE"></label>
-        <label class="field" style="width:110px"><span>Year</span><input name="year" type="number" value="3" min="1" max="6"></label>
-      </div>
+      <label class="field"><span>Section</span><input name="section" required placeholder="e.g. MCE-2"></label>
+      <label class="field"><span>College</span><input name="college" required placeholder="e.g. DTU"></label>
+      <label class="field"><span>Grad year</span><input name="gradYear" required maxlength="4" placeholder="e.g. 30 for '30"></label>
       <label class="field"><span>Description (optional)</span><input name="description"></label>
-      <div class="modal-actions"><button class="btn grow" type="submit">Create group</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
+      <div class="modal-actions"><button class="btn grow" type="submit">Create section</button><button class="btn ghost" type="button" data-close="1">Cancel</button></div>
     </form>`);
   $('#create-group-form').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const section = (f.get('section') || '').trim().replace(/^section\s*/i, '');
+    const college = (f.get('college') || '').trim().replace(/^college\s*/i, '');
+    let grad = (f.get('gradYear') || '').trim().replace(/[^0-9]/g, '');
+    if (grad.length === 4) grad = grad.slice(2);
+    if (!section || !college || grad.length < 2) { toast('Enter section, college and grad year.'); return; }
+    const fullYear = 2000 + asInt(grad);
+    const year = Math.max(1, Math.min(5, 4 - (fullYear - new Date().getFullYear())));
     createGroup({
-      name: f.get('name').trim(), branch: (f.get('branch') || '').trim(),
-      year: asInt(f.get('year')) || 1, description: (f.get('description') || '').trim(),
+      name: `Section(${section}) - College (${college}) - Grad Year ('${grad})`,
+      branch: college, year, description: (f.get('description') || '').trim(),
     });
   };
 }

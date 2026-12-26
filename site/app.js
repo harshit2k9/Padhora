@@ -7,8 +7,8 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const ANDROID_URL = 'https://drive.google.com/file/d/1apBMTB49QSscOHErNt_2BkXgRboe0Fje/view?usp=drivesdk';
-const IOS_URL = 'https://github.com/harshit2k9/study-application';
+const ANDROID_MANIFEST_URL = '/version.json';
+let ANDROID_RELEASE = null;
 
 const S = {
   session: null,
@@ -16,6 +16,7 @@ const S = {
   groups: [],
   active: null,
   entries: [],
+  timetableExceptions: { skippedDates: {}, dayOverrides: {} },
   completions: [],
   exams: [],
   assignments: [],
@@ -63,6 +64,7 @@ const S = {
     musicOn: true,
     musicTrack: 'calm',
     musicVolume: 0.85,
+    pipWin: null,
   },
   notifChannel: null,
   chatChannel: null,
@@ -73,7 +75,7 @@ const S = {
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-const PALETTE = ['#7c5cff', '#22c1a6', '#ff8a4c', '#ff5d8f', '#4c9aff', '#f5c451', '#a78bfa'];
+const PALETTE = ['#4c8dff', '#2bd4a4', '#f2a93b', '#f06a8a', '#6bb3ff', '#f6c453', '#9c8cff'];
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -87,6 +89,10 @@ function dayKey(d) {
   return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`;
 }
 function parseDay(key) { const [y, m, d] = String(key).split('-').map(Number); return new Date(y, m - 1, d); }
+function dateOnly(d) {
+  const x = d instanceof Date ? d : parseDay(d);
+  return new Date(x.getFullYear(), x.getMonth(), x.getDate());
+}
 function fmtMin(min) {
   const h = Math.floor(min / 60) % 24, m = min % 60;
   const ampm = h >= 12 ? 'PM' : 'AM';
@@ -123,7 +129,7 @@ function subjectColor(name) {
   return PALETTE[h % PALETTE.length];
 }
 function hexA(hex, alpha) {
-  const h = String(hex || '#7c5cff').replace('#', '');
+  const h = String(hex || '#4c8dff').replace('#', '');
   const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   const n = parseInt(full, 16) || 0;
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
@@ -133,7 +139,7 @@ function fmtDay(d) {
 }
 function avatarHtml(name, color, size = 34) {
   const initials = String(name || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
-  return `<div class="avatar" style="width:${size}px;height:${size}px;background:${color || '#7c5cff'};font-size:${Math.round(size * 0.36)}px">${esc(initials)}</div>`;
+  return `<div class="avatar" style="width:${size}px;height:${size}px;background:${color || '#4c8dff'};font-size:${Math.round(size * 0.36)}px">${esc(initials)}</div>`;
 }
 function toast(message, isError = false) {
   const el = document.createElement('div');
@@ -155,6 +161,9 @@ function errorText(error) {
 
 /* ---------------------------------------------------------------- auth */
 async function boot() {
+  // Release metadata is served by the same Cloudflare site as the web app.
+  // Do not block sign-in while the optional release check runs.
+  loadAndroidRelease();
   sb.auth.onAuthStateChange((event, session) => {
     const wasIn = Boolean(S.session);
     S.session = session;
@@ -167,8 +176,9 @@ async function boot() {
 
 function resetState() {
   if (S.focus.ticker) { clearInterval(S.focus.ticker); S.focus.ticker = null; }
+  focusPipClose();
   focusMusicStop();
-  S.focus = { focusMin: 25, breakMin: 5, secondsLeft: 25 * 60, running: false, onBreak: false, focusedSec: 0, ticker: null, musicOn: true, musicTrack: 'calm', musicVolume: 0.85 };
+  S.focus = { focusMin: 25, breakMin: 5, secondsLeft: 25 * 60, running: false, onBreak: false, focusedSec: 0, ticker: null, musicOn: true, musicTrack: 'calm', musicVolume: 0.85, pipWin: null };
   loadFocusPrefs();
   S.me = null; S.groups = []; S.active = null; S.entries = []; S.completions = [];
   S.exams = []; S.assignments = []; S.attendance = []; S.notifications = []; S.people = [];
@@ -177,6 +187,7 @@ function resetState() {
   S.weekly = {}; S.pointsByDay = {}; S.chatId = null; S.view = 'today'; S.filter = new Set();
   S.groupFilter = null; S.schedDay = null; S.weekOffset = 0; S.searchQuery = '';
   S.focusSessions = []; S.archives = []; S.focusEntryId = null;
+  S.timetableExceptions = { skippedDates: {}, dayOverrides: {} };
   S.resourceSubject = 'all'; S.doubtSubject = 'all';
   if (S.notifChannel) { sb.removeChannel(S.notifChannel); S.notifChannel = null; }
   if (S.chatChannel) { sb.removeChannel(S.chatChannel); S.chatChannel = null; }
@@ -234,6 +245,7 @@ async function loadAll() {
       row = (await sb.from('profiles').select('*').eq('id', uid).single()).data;
     }
     S.me = row;
+    loadTimetableExceptions();
 
     const groups = await sb.rpc('my_groups');
     S.groups = Array.isArray(groups.data) ? groups.data : [];
@@ -464,30 +476,73 @@ const toggleComplete = guard(async (entryId, key) => {
 
 const addEntry = guard(async (data) => {
   const shared = data.shared && S.me.section_id;
-  const rows = data.weekdays.map((day) => ({
+  const startDay = dateOnly(data.startDate || new Date());
+  const startWeekday = weekdayIndex(startDay) + 1;
+  // Only classes repeat weekly. Study blocks run every day from the start date.
+  const weekdays = data.kind === 'study' ? [startWeekday] : data.weekdays;
+  const rows = weekdays.map((day) => ({
     owner_id: shared ? null : S.me.id,
     section_id: S.me.section_id,
     subject: data.subject, topic: data.topic, weekday: day,
     start_min: data.startMin, end_min: data.endMin, kind: data.kind,
-    room: data.room, is_shared: shared, is_repeating: true,
+    room: data.room, is_shared: shared,
+    is_repeating: data.kind === 'class' ? Boolean(data.repeating) : false,
+    start_date: dayKey(startDay),
+    end_date: data.endDate ? dayKey(dateOnly(data.endDate)) : null,
   }));
-  const { error } = await sb.from('timetable').insert(rows);
+  let { error } = await sb.from('timetable').insert(rows);
+  if (error && /start_date|end_date|is_repeating/i.test(error.message || '')) {
+    const stripped = rows.map((r) => { const c = { ...r }; delete c.start_date; delete c.end_date; return c; });
+    ({ error } = await sb.from('timetable').insert(stripped));
+  }
   if (error) throw error;
-  S.entries = (await sb.from('timetable').select('*').or(`owner_id.eq.${S.me.id},and(is_shared.eq.true,section_id.in.(${groupIds().join(',')}))`).order('weekday').order('start_min')).data || [];
+  await reloadEntries();
   closeModal();
   toast('Added to your timetable.');
   render();
 });
 
 const updateEntry = guard(async (id, data) => {
-  const { error } = await sb.from('timetable').update({
+  const row = {
     subject: data.subject, topic: data.topic, weekday: data.weekday,
     start_min: data.startMin, end_min: data.endMin, kind: data.kind, room: data.room,
-  }).eq('id', id);
+    is_repeating: data.kind === 'class' ? Boolean(data.repeating) : false,
+  };
+  if (data.startDate) {
+    row.start_date = dayKey(dateOnly(data.startDate));
+    row.end_date = data.endDate ? dayKey(dateOnly(data.endDate)) : null;
+  }
+  let { error } = await sb.from('timetable').update(row).eq('id', id);
+  if (error && /start_date|end_date|is_repeating/i.test(error.message || '')) {
+    const stripped = { ...row }; delete stripped.start_date; delete stripped.end_date;
+    ({ error } = await sb.from('timetable').update(stripped).eq('id', id));
+  }
   if (error) throw error;
+  // Editing all days clears per-day exceptions for this series.
+  clearEntryExceptions(id);
+  saveTimetableExceptions();
   await reloadEntries();
   closeModal();
   toast('Slot updated.');
+  render();
+});
+
+/// Edits one day of a repeating slot without touching the other days.
+const updateEntryOccurrence = guard(async (entry, key, data) => {
+  S.timetableExceptions.dayOverrides[`${entry.id}|${key}`] = {
+    ...entry,
+    subject: data.subject, topic: data.topic,
+    weekday: weekdayIndex(parseDay(key)) + 1,
+    start_min: data.startMin, end_min: data.endMin,
+    kind: data.kind, room: data.room,
+  };
+  const skipped = S.timetableExceptions.skippedDates[entry.id];
+  if (Array.isArray(skipped)) {
+    S.timetableExceptions.skippedDates[entry.id] = skipped.filter((d) => d !== key);
+  }
+  saveTimetableExceptions();
+  closeModal();
+  toast('Updated for this day only.');
   render();
 });
 
@@ -495,8 +550,22 @@ const deleteEntry = guard(async (id) => {
   const { error } = await sb.from('timetable').delete().eq('id', id);
   if (error) throw error;
   S.entries = S.entries.filter((e) => e.id !== id);
+  clearEntryExceptions(id);
+  saveTimetableExceptions();
   closeModal();
   toast('Slot removed.');
+  render();
+});
+
+/// Removes one day of a repeating slot only.
+const deleteEntryOccurrence = guard(async (entry, key) => {
+  const list = S.timetableExceptions.skippedDates[entry.id] || [];
+  if (!list.includes(key)) list.push(key);
+  S.timetableExceptions.skippedDates[entry.id] = list;
+  delete S.timetableExceptions.dayOverrides[`${entry.id}|${key}`];
+  saveTimetableExceptions();
+  closeModal();
+  toast('Removed for this day only.');
   render();
 });
 
@@ -646,11 +715,18 @@ const generateRevisionPlan = guard(async (examId) => {
   if (!pending.length) { toast('Add some unfinished topics first.', true); return; }
   const slots = planRevision(pending.map((t) => t.title), parseDay(exam.exam_date), S.entries);
   if (!slots.length) { toast('No free window before this exam. Free a slot and try again.', true); return; }
-  const { data: inserted, error } = await sb.from('timetable').insert(slots.map((s) => ({
+  const rows = slots.map((s) => ({
     owner_id: S.me.id, section_id: S.me.section_id, subject: exam.subject,
     topic: s.topic, weekday: s.weekday, start_min: s.startMin, end_min: s.endMin,
-    kind: 'study', room: '', is_shared: false, is_repeating: true,
-  }))).select();
+    kind: 'study', room: '', is_shared: false, is_repeating: false,
+    start_date: s.dateKey, end_date: s.dateKey,
+  }));
+  let insertedRes = await sb.from('timetable').insert(rows).select();
+  if (insertedRes.error && /start_date|end_date|is_repeating/i.test(insertedRes.error.message || '')) {
+    const stripped = rows.map((r) => { const c = { ...r }; delete c.start_date; delete c.end_date; return c; });
+    insertedRes = await sb.from('timetable').insert(stripped).select();
+  }
+  const { data: inserted, error } = insertedRes;
   if (error) throw error;
   for (let i = 0; i < (inserted || []).length && i < pending.length; i++) {
     await sb.from('exam_topics').update({ scheduled_entry_id: inserted[i].id }).eq('id', pending[i].id);
@@ -718,10 +794,8 @@ function checkReminders() {
   const now = new Date();
   const key = dayKey(now);
   const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
-  const weekday = weekdayIndex(now) + 1;
   const fired = firedKeys();
-  for (const entry of S.entries) {
-    if (asInt(entry.weekday) !== weekday) continue;
+  for (const entry of entriesOnDate(S.entries, now)) {
     const start = asInt(entry.start_min);
     const triggers = entry.kind === 'class'
       ? [[start - 30, 'in 30 minutes'], [start, 'starting now']]
@@ -778,16 +852,20 @@ function buildIcs() {
     'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Padhora timetable',
   ];
   for (const e of S.entries) {
-    const day = new Date(weekStart);
-    day.setDate(day.getDate() + (asInt(e.weekday) - 1));
+    const startDay = entryStartsOn(e);
+    const day = startDay || new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + (asInt(e.weekday) - 1));
     const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(asInt(e.start_min) / 60), asInt(e.start_min) % 60);
     const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(asInt(e.end_min) / 60), asInt(e.end_min) % 60);
+    const rule = e.kind === 'study'
+      ? 'FREQ=DAILY'
+      : e.is_repeating !== false ? `FREQ=WEEKLY;BYDAY=${days[Math.min(6, Math.max(0, asInt(e.weekday) - 1))]}` : '';
     lines.push('BEGIN:VEVENT', `UID:slot-${e.id}@padhora`, `DTSTAMP:${stamp}`,
       `DTSTART:${icsUtc(start)}`, `DTEND:${icsUtc(end)}`,
       `SUMMARY:${icsEscape(e.subject + (e.topic ? ' · ' + e.topic : ''))}`,
-      `DESCRIPTION:${icsEscape((e.kind === 'study' ? 'Study block' : 'Class') + ' planned in Padhora')}`);
+      `DESCRIPTION:${icsEscape((e.kind === 'study' ? 'Daily study block' : 'Class') + ' planned in Padhora')}`);
     if (e.room) lines.push(`LOCATION:${icsEscape(e.room)}`);
-    lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${days[Math.min(6, Math.max(0, asInt(e.weekday) - 1))]}`, 'END:VEVENT');
+    if (rule) lines.push(`RRULE:${rule}`);
+    lines.push('END:VEVENT');
   }
   for (const exam of S.exams) {
     const [h, m] = String(exam.start_time || '09:00').split(':').map(Number);
@@ -837,7 +915,7 @@ function planRevision(topics, examDate, entries, sessionMinutes = 45, dayStartMi
     if (topicIndex >= pending.length) break;
     if (day.getTime() === end.getTime()) break; // never on exam day
     const weekday = weekdayIndex(day) + 1;
-    const dayEntries = entries.filter((e) => asInt(e.weekday) === weekday)
+    const dayEntries = entries.filter((e) => entryOccursOn(e, day))
       .sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
     let cursor = dayStartMin;
     let placed = 0;
@@ -845,14 +923,14 @@ function planRevision(topics, examDate, entries, sessionMinutes = 45, dayStartMi
       if (placed >= maxSessionsPerDay) break;
       while (cursor + sessionMinutes <= asInt(entry.start_min) && placed < maxSessionsPerDay) {
         if (topicIndex >= pending.length) break;
-        slots.push({ weekday, startMin: cursor, endMin: cursor + sessionMinutes, topic: pending[topicIndex++] });
+        slots.push({ weekday, dateKey: dayKey(day), startMin: cursor, endMin: cursor + sessionMinutes, topic: pending[topicIndex++] });
         cursor += sessionMinutes + 15;
         placed++;
       }
       cursor = Math.max(cursor, asInt(entry.end_min));
     }
     while (cursor + sessionMinutes <= dayEndMin && placed < maxSessionsPerDay && topicIndex < pending.length) {
-      slots.push({ weekday, startMin: cursor, endMin: cursor + sessionMinutes, topic: pending[topicIndex++] });
+      slots.push({ weekday, dateKey: dayKey(day), startMin: cursor, endMin: cursor + sessionMinutes, topic: pending[topicIndex++] });
       cursor += sessionMinutes + 15;
       placed++;
     }
@@ -1001,6 +1079,7 @@ function focusPause() {
 }
 function focusReset() {
   focusPause();
+  focusPipClose();
   S.focus.onBreak = false;
   S.focus.focusedSec = 0;
   S.focus.secondsLeft = S.focus.focusMin * 60;
@@ -1038,6 +1117,7 @@ function focusTick() {
   focusPaint();
 }
 function focusPaint() {
+  focusPipPaint();
   if (S.view !== 'focus') return;
   const clock = $('#focus-clock');
   if (clock) clock.textContent = fmtClock(S.focus.secondsLeft);
@@ -1060,12 +1140,104 @@ const saveFocusSession = guard(async () => {
     if (entry) subject = entry.subject;
   }
   focusPause();
+  focusPipClose();
   S.focus.focusedSec = 0;
   S.focus.onBreak = false;
   S.focus.secondsLeft = S.focus.focusMin * 60;
   S.focusEntryId = null;
   await logFocus(minutes, subject);
 });
+
+/* ------------------------------------------- focus timer picture-in-picture */
+function focusPipSupported() {
+  return typeof window !== 'undefined' && 'documentPictureInPicture' in window;
+}
+function focusPipPhase() {
+  return S.focus.onBreak ? 'Break' : (S.focus.running ? 'Focusing' : 'Paused');
+}
+function focusPipPaint() {
+  const win = S.focus.pipWin;
+  if (!win || win.closed) return;
+  const doc = win.document;
+  const clock = doc.getElementById('pip-clock');
+  if (clock) clock.textContent = fmtClock(S.focus.secondsLeft);
+  const total = (S.focus.onBreak ? S.focus.breakMin : S.focus.focusMin) * 60;
+  const bar = doc.getElementById('pip-bar');
+  if (bar && total > 0) {
+    bar.style.width = `${Math.max(0, Math.min(100, ((total - S.focus.secondsLeft) / total) * 100))}%`;
+  }
+  const phase = doc.getElementById('pip-phase');
+  if (phase) phase.textContent = focusPipPhase();
+  const toggle = doc.getElementById('pip-toggle');
+  if (toggle) toggle.textContent = S.focus.running ? 'Pause' : 'Resume';
+  doc.documentElement.dataset.break = S.focus.onBreak ? '1' : '0';
+  const pipRoot = doc.getElementById('pip-root');
+  if (pipRoot) pipRoot.dataset.break = S.focus.onBreak ? '1' : '0';
+}
+function focusPipRender() {
+  const win = S.focus.pipWin;
+  if (!win || win.closed) return;
+  const doc = win.document;
+  const entry = S.focusEntryId ? S.entries.find((e) => e.id === S.focusEntryId) : null;
+  const root = doc.getElementById('pip-root');
+  if (!root) return;
+  root.innerHTML = `
+    <div class="pip-subject">${esc(entry ? entry.subject : 'Focus timer')}</div>
+    <div class="pip-phase" id="pip-phase">${esc(focusPipPhase())}</div>
+    <div class="pip-clock" id="pip-clock">${fmtClock(S.focus.secondsLeft)}</div>
+    <div class="pip-bar"><i id="pip-bar"></i></div>
+    <button class="pip-btn" id="pip-toggle">${S.focus.running ? 'Pause' : 'Resume'}</button>`;
+  const toggle = doc.getElementById('pip-toggle');
+  if (toggle) toggle.onclick = () => {
+    if (S.focus.running) focusPause(); else focusStart();
+    focusPipPaint();
+  };
+  focusPipPaint();
+}
+async function focusPipOpen() {
+  if (!focusPipSupported()) {
+    toast('The floating timer needs Chrome or Edge on desktop.', true);
+    return;
+  }
+  if (S.focus.pipWin && !S.focus.pipWin.closed) return;
+  try {
+    const win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 250 });
+    S.focus.pipWin = win;
+    const doc = win.document;
+    doc.title = 'Padhora · Focus';
+    doc.documentElement.style.colorScheme = 'dark';
+    // Reuse the exact stylesheet loaded by the app. A relative "styles.css"
+    // incorrectly resolves to /app/styles.css on the /app/ route.
+    document.querySelectorAll('link[rel="stylesheet"]').forEach((source) => {
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = source.href;
+      doc.head.appendChild(link);
+    });
+    doc.body.style.margin = '0';
+    doc.body.style.minHeight = '100vh';
+    doc.body.style.fontFamily = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
+    doc.body.style.background = '#080d17';
+    doc.body.style.color = '#f4f7ff';
+    doc.body.innerHTML = `<main id="pip-root" class="pip-wrap"></main>`;
+    win.addEventListener('pagehide', () => {
+      if (S.focus.pipWin === win) S.focus.pipWin = null;
+      if (S.view === 'focus') render();
+    });
+    focusPipRender();
+    if (S.view === 'focus') render();
+  } catch (err) {
+    toast('Could not open the floating timer. Click a button on the page and try again.', true);
+  }
+}
+function focusPipClose() {
+  const win = S.focus && S.focus.pipWin;
+  if (win && !win.closed) win.close();
+  if (S.focus) S.focus.pipWin = null;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', focusPipClose);
+}
 
 loadFocusPrefs();
 
@@ -1139,7 +1311,7 @@ const NAV = [
 function render() {
   if (S.loading) {
     $('#app').innerHTML = `<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px">
-      <img src="logo.png" alt="Padhora" style="width:84px;height:84px;border-radius:24px;box-shadow:0 18px 60px rgba(124,92,255,.5)">
+      <img src="/logo.png" alt="Padhora" style="width:84px;height:84px;border-radius:24px;box-shadow:0 18px 60px rgba(124,92,255,.5)">
       <div style="font-weight:800;font-size:20px">Padhora</div>
       <div class="muted small">Loading your hive…</div></div>`;
     return;
@@ -1151,37 +1323,50 @@ function render() {
 function renderAuth() {
   const tab = S.authTab;
   $('#app').innerHTML = `
-  <div class="auth-wrap">
-    <div class="auth-hero">
-      <div class="hero">
-        <div class="brand"><img src="logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
-        <h1>Plan your week.<br><span class="accent">Show up. Earn.</span></h1>
-        <p class="lede">Your study planner and section hub. Classes and study blocks, reminders, attendance, chat with your section, notes and PYQs, doubts and a live leaderboard.</p>
-        <div class="hero-points">
-          <div class="hp"><b>Auto alarms</b><span class="muted tiny">Study blocks ring on time.</span></div>
-          <div class="hp"><b>Section chat</b><span class="muted tiny">Notes, PYQs and doubts.</span></div>
-          <div class="hp"><b>Points and ranks</b><span class="muted tiny">Earn for real progress.</span></div>
-          <div class="hp"><b>Works on web</b><span class="muted tiny">Same account as the app.</span></div>
-        </div>
+  <div class="auth-wrap auth-v2">
+    <header class="auth-topbar">
+      <a class="auth-brand" href="/" aria-label="Padhora home">
+        <img src="/logo.png" alt="Padhora">
+        <span>padhora<span class="brand-dot">.</span></span>
+      </a>
+      <div class="auth-top-actions">
+        <span class="secure-note"><i></i> Your student workspace</span>
+        <a href="/" class="auth-home-link">Home <span aria-hidden="true">↗</span></a>
       </div>
-      <div class="auth-card">
-        <h2>${tab === 'in' ? 'Welcome back' : 'Create your account'}</h2>
-        <p class="muted small">${tab === 'in' ? 'Use the same account as the Padhora app.' : 'Start solo, then join your section group.'}</p>
+    </header>
+    <main class="auth-main">
+      <section class="auth-intro">
+        <div class="auth-kicker"><span>✦</span> BUILT FOR YOUR CAMPUS LIFE</div>
+        <h1>Make room for<br><span class="accent">what matters.</span></h1>
+        <p class="lede">Your classes, study plans and campus community — organised in one calm, focused space.</p>
+        <div class="auth-feature-grid">
+          <div class="auth-feature"><span class="feature-icon">◷</span><div><b>Stay on schedule</b><small>Timetables, reminders and attendance.</small></div></div>
+          <div class="auth-feature"><span class="feature-icon">✦</span><div><b>Make progress</b><small>Focus sessions, streaks and points.</small></div></div>
+          <div class="auth-feature"><span class="feature-icon">⌘</span><div><b>Learn together</b><small>Section chat, notes, PYQs and doubts.</small></div></div>
+          <div class="auth-feature"><span class="feature-icon">↗</span><div><b>Pick up anywhere</b><small>One account across web and Android.</small></div></div>
+        </div>
+        <div class="auth-footnote"><span>✧</span> A little more organised. A lot more intentional.</div>
+      </section>
+      <section class="auth-card auth-card-v2">
+        <div class="auth-card-mark"><img src="/logo.png" alt=""><span>PADHORA ACCOUNT</span></div>
+        <h2>${tab === 'in' ? 'Welcome back' : 'Join Padhora'}</h2>
+        <p class="muted small">${tab === 'in' ? 'Sign in to continue where you left off.' : 'Create your account and get started.'}</p>
         <div class="tabbar">
-          <button data-auth-tab="in" class="${tab === 'in' ? 'active' : ''}">Sign in</button>
-          <button data-auth-tab="up" class="${tab === 'up' ? 'active' : ''}">Sign up</button>
+          <button type="button" data-auth-tab="in" class="${tab === 'in' ? 'active' : ''}">Sign in</button>
+          <button type="button" data-auth-tab="up" class="${tab === 'up' ? 'active' : ''}">Create account</button>
         </div>
         <form id="auth-form">
-          ${tab === 'up' ? `<label class="field"><span>Name</span><input name="name" required placeholder="Your name"></label>` : ''}
-          <label class="field"><span>Email</span><input name="email" type="email" required placeholder="you@college.edu"></label>
-          <label class="field"><span>Password</span><input name="password" type="password" required minlength="6" placeholder="At least 6 characters"></label>
-          ${tab === 'up' ? `<label class="field"><span>Referral code (optional)</span><input name="referral" placeholder="e.g. HIVE1234" style="text-transform:uppercase"></label>` : ''}
-          <button class="btn block" type="submit" ${S.authBusy ? 'disabled' : ''}>${S.authBusy ? 'Please wait…' : (tab === 'in' ? 'Sign in' : 'Create account')}</button>
-          <div class="form-error">${esc(S.authError)}</div>
+          ${tab === 'up' ? `<label class="field"><span>Your name</span><input name="name" autocomplete="name" required placeholder="Enter your name"></label>` : ''}
+          <label class="field"><span>Email address</span><input name="email" type="email" autocomplete="email" required placeholder="you@college.edu"></label>
+          <label class="field"><span>Password</span><input name="password" type="password" autocomplete="${tab === 'in' ? 'current-password' : 'new-password'}" required minlength="6" placeholder="At least 6 characters"></label>
+          ${tab === 'up' ? `<label class="field"><span>Referral code <em>(optional)</em></span><input name="referral" placeholder="Enter referral code" style="text-transform:uppercase"></label>` : ''}
+          <button class="btn block auth-submit" type="submit" ${S.authBusy ? 'disabled' : ''}>${S.authBusy ? 'Please wait…' : (tab === 'in' ? 'Sign in to Padhora' : 'Create my account')} <span aria-hidden="true">→</span></button>
+          <div class="form-error" role="alert">${esc(S.authError)}</div>
         </form>
-        <div class="auth-links">${tab === 'in' ? 'New here? Choose Sign up above.' : 'You and your friend get +100 points with a referral code.'}</div>
-      </div>
-    </div>
+        <div class="auth-links">${tab === 'in' ? 'New to Padhora? Create an account above.' : 'Already have an account? Choose Sign in.'}</div>
+        <div class="auth-card-bottom"><span>🔒</span> Your account is protected by secure sign-in.</div>
+      </section>
+    </main>
     ${downloadsHtml()}
   </div>`;
 
@@ -1194,19 +1379,45 @@ function renderAuth() {
   };
 }
 
+function androidReleaseUrl() {
+  const raw = ANDROID_RELEASE && ANDROID_RELEASE.downloadUrl;
+  if (!raw) return 'https://github.com/harshit2k9/Padhora/releases';
+  try {
+    const url = new URL(raw, location.origin);
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com') return 'https://github.com/harshit2k9/Padhora/releases';
+    return url.href;
+  } catch (_) {
+    return 'https://github.com/harshit2k9/Padhora/releases';
+  }
+}
+
+async function loadAndroidRelease() {
+  try {
+    const response = await fetch(ANDROID_MANIFEST_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data || typeof data !== 'object') return;
+    ANDROID_RELEASE = data;
+    const link = document.getElementById('android-apk-download');
+    const version = document.getElementById('android-apk-version');
+    const tag = document.getElementById('android-apk-tag');
+    if (link) link.href = androidReleaseUrl();
+    if (version) version.textContent = data.latestVersionName ? 'Latest version · v' + data.latestVersionName : 'Android release';
+    if (tag) tag.textContent = data.downloadUrl && data.downloadUrl.includes('/releases/download/') ? 'Download APK' : 'View releases';
+  } catch (_) {
+    // The web app remains usable if release metadata is temporarily unavailable.
+  }
+}
+
 function downloadsHtml() {
+  const direct = Boolean(ANDROID_RELEASE && ANDROID_RELEASE.downloadUrl && ANDROID_RELEASE.downloadUrl.includes('/releases/download/'));
   return `<div class="downloads">
     <div class="dl-head"><h3>Get Padhora on your phone</h3><span class="muted small">Same account and data as the web app.</span></div>
     <div class="dl-grid">
-      <a class="dl" href="${ANDROID_URL}" target="_blank" rel="noopener">
+      <a class="dl" id="android-apk-download" href="${androidReleaseUrl()}" target="_blank" rel="noopener">
         <div class="logo">🤖</div>
-        <div><b>Android APK</b><span>Android 7.0 and above</span></div>
-        <span class="tag">Download</span>
-      </a>
-      <a class="dl" href="${IOS_URL}" target="_blank" rel="noopener">
-        <div class="logo">🍎</div>
-        <div><b>iOS</b><span>Build from source today. App Store version soon.</span></div>
-        <span class="tag">Build</span>
+        <div><b>Android APK</b><span id="android-apk-version">${direct && ANDROID_RELEASE.latestVersionName ? 'Latest version · v' + esc(ANDROID_RELEASE.latestVersionName) : 'Official Padhora releases'}</span></div>
+        <span class="tag" id="android-apk-tag">${direct ? 'Download APK' : 'View releases'}</span>
       </a>
     </div>
   </div>`;
@@ -1216,17 +1427,28 @@ function renderShell() {
   if (!NAV.some(([id]) => id === S.view)) S.view = 'today';
   const groupName = S.active ? S.active.name : 'No group yet';
   const unread = S.notifications.filter((n) => !n.is_read).length;
-  const navHtml = NAV.map(([id, ico, label]) => `
-    <button class="nav-item ${S.view === id ? 'active' : ''}" data-view="${id}">
-      <span class="ico">${ico}</span><span>${label}</span>
-      ${id === 'notifications' && unread ? `<span class="badge" data-unread>${unread > 9 ? '9+' : unread}</span>` : (id === 'notifications' ? '<span class="badge hidden" data-unread>0</span>' : '')}
-    </button>`).join('');
+  const navGroups = [
+    ['YOUR DAY', ['today', 'schedule', 'focus']],
+    ['LEARN', ['section', 'exams', 'assignments', 'attendance', 'resources', 'doubts']],
+    ['PROGRESS', ['rank', 'stats']],
+    ['WORKSPACE', ['search', 'notifications', 'groups', 'settings']],
+  ];
+  const navHtml = navGroups.map(([heading, ids]) => {
+    const items = ids.map((id) => {
+      const item = NAV.find(([key]) => key === id);
+      if (!item) return '';
+      const [, ico, label] = item;
+      const badge = id === 'notifications' ? (unread ? `<span class="badge" data-unread>${unread > 9 ? '9+' : unread}</span>` : '<span class="badge hidden" data-unread>0</span>') : '';
+      return `<button class="nav-item ${S.view === id ? 'active' : ''}" data-view="${id}"><span class="ico">${ico}</span><span>${label}</span>${badge}</button>`;
+    }).join('');
+    return `<div class="side-nav-group"><div class="side-nav-heading">${heading}</div>${items}</div>`;
+  }).join('');
 
   $('#app').innerHTML = `
   <div class="shell">
     <aside class="side">
-      <div class="brand"><img src="logo.png" alt="Padhora logo"><span class="name">Padhora</span></div>
-      ${navHtml}
+      <div class="brand side-brand"><img src="/logo.png" alt="Padhora logo"><span class="name">Padhora</span><span class="side-brand-tag">STUDENT SPACE</span></div>
+      <div class="side-navigation">${navHtml}</div>
       <div class="me">
         ${avatarHtml(S.me.name, S.me.color, 36)}
         <div class="grow">
@@ -1237,16 +1459,18 @@ function renderShell() {
     </aside>
     <div class="main">
       <div class="topbar">
-        <div class="row grow">
-          <b style="font-size:14px">${esc(S.active ? S.active.name : 'Padhora')}</b>
-          ${S.active ? `<span class="pill" style="background:var(--primary-soft);color:#cfc4ff">${esc(S.active.role || 'student')}</span>` : ''}
+        <div class="topbar-context">
+          <span class="topbar-mobile-brand"><img src="/logo.png" alt=""> Padhora</span>
+          <div class="topbar-breadcrumb"><span>Workspace</span><b>/</b><strong>${esc((NAV.find(([id]) => id === S.view) || ['today','','Today'])[2])}</strong></div>
+          ${S.active ? `<span class="topbar-group"><i></i>${esc(S.active.name)}</span>` : '<span class="topbar-group">Personal workspace</span>'}
         </div>
-        <div class="row">
-          <span class="pill" style="background:rgba(245,196,81,.14);color:var(--gold)">★ ${asInt(S.me.points)} pts</span>
-          <button class="icon-btn" data-view="notifications" title="Notifications">◉</button>
+        <div class="topbar-actions">
+          <span class="points-pill"><span>★</span> ${asInt(S.me.points)} pts</span>
+          <button class="icon-btn topbar-alert" data-view="notifications" title="Notifications" aria-label="Notifications">◉${unread ? `<i>${unread > 9 ? '9+' : unread}</i>` : ''}</button>
+          <button class="topbar-profile" data-view="settings" title="Profile and settings">${avatarHtml(S.me.name, S.me.color, 32)}</button>
         </div>
       </div>
-      <nav class="mobile-nav">${NAV.map(([id, , label]) => `<button data-view="${id}" class="${S.view === id ? 'active' : ''}">${label}</button>`).join('')}</nav>
+      <nav class="mobile-nav" aria-label="Application navigation">${NAV.map(([id, ico, label]) => `<button data-view="${id}" class="${S.view === id ? 'active' : ''}" aria-current="${S.view === id ? 'page' : 'false'}"><span>${ico}</span><small>${label}</small></button>`).join('')}</nav>
       <div class="page" id="view"></div>
     </div>
   </div>`;
@@ -1287,7 +1511,7 @@ function chatMessagesHtml() {
     if (key !== lastDay) { out += `<div class="day-sep">${esc(prettyDay(m.created_at))}</div>`; lastDay = key; }
     const mine = m.user_id === S.me.id;
     const author = S.people.find((p) => p.id === m.user_id) || {};
-    const color = author.color || '#7c5cff';
+    const color = author.color || '#4c8dff';
     out += `<div class="msg ${mine ? 'mine' : ''}">
       ${mine ? '' : avatarHtml(author.name || 'Student', color, 28)}
       <div class="bubble">
@@ -1327,12 +1551,78 @@ function streakDays() {
   }
   return streak;
 }
+/* ------------------------------------------- timetable date exceptions */
+function exceptionsKey() {
+  const uid = (S.me && S.me.id) || (S.session && S.session.user && S.session.user.id);
+  return uid ? `padhora_timetable_exceptions_${uid}` : '';
+}
+function loadTimetableExceptions() {
+  S.timetableExceptions = { skippedDates: {}, dayOverrides: {} };
+  const key = exceptionsKey();
+  if (!key) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || '{}');
+    S.timetableExceptions = {
+      skippedDates: raw.skippedDates && typeof raw.skippedDates === 'object' ? raw.skippedDates : {},
+      dayOverrides: raw.dayOverrides && typeof raw.dayOverrides === 'object' ? raw.dayOverrides : {},
+    };
+  } catch (_) { S.timetableExceptions = { skippedDates: {}, dayOverrides: {} }; }
+}
+function saveTimetableExceptions() {
+  const key = exceptionsKey();
+  if (!key) return;
+  try { localStorage.setItem(key, JSON.stringify(S.timetableExceptions)); } catch (_) {}
+}
+function clearEntryExceptions(id) {
+  delete S.timetableExceptions.skippedDates[id];
+  for (const key of Object.keys(S.timetableExceptions.dayOverrides)) {
+    if (key.startsWith(`${id}|`)) delete S.timetableExceptions.dayOverrides[key];
+  }
+}
+function isSeriesEntry(entry) {
+  return entry.kind === 'study' || entry.is_repeating !== false;
+}
+function entryStartsOn(entry) {
+  return entry.start_date ? parseDay(String(entry.start_date).slice(0, 10)) : null;
+}
+function entryEndsOn(entry) {
+  return entry.end_date ? parseDay(String(entry.end_date).slice(0, 10)) : null;
+}
+/// True when [entry] shows on [date]. Study blocks run every day from
+/// start_date. A repeating class runs on its weekday from start_date until
+/// end_date. A one-off class runs only on its start_date.
+function entryOccursOn(entry, date) {
+  const day = dateOnly(date);
+  const start = entryStartsOn(entry);
+  const end = entryEndsOn(entry);
+  if (start && day < start) return false;
+  if (end && day > end) return false;
+  if (entry.kind === 'study') return true;
+  if (entry.is_repeating === false) {
+    return start ? day.getTime() === start.getTime() : (weekdayIndex(day) + 1) === asInt(entry.weekday);
+  }
+  return (weekdayIndex(day) + 1) === asInt(entry.weekday);
+}
+/// Effective slots for [date]: start/end dates, weekly or daily repeats,
+/// one-day skips and one-day edits are all applied here.
+function entriesOnDate(list, date) {
+  const key = dayKey(date);
+  const skipped = S.timetableExceptions.skippedDates;
+  const overrides = S.timetableExceptions.dayOverrides;
+  const out = [];
+  for (const e of list) {
+    const override = overrides[`${e.id}|${key}`];
+    if (override) { out.push(override); continue; }
+    if (Array.isArray(skipped[e.id]) && skipped[e.id].includes(key)) continue;
+    if (entryOccursOn(e, date)) out.push(e);
+  }
+  return out.sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
+}
 function visibleEntries() {
   return S.entries.filter((e) => S.groupFilter == null || asInt(e.section_id) === asInt(S.groupFilter));
 }
 function entriesForDay(date) {
-  const idx = weekdayIndex(date) + 1;
-  return visibleEntries().filter((e) => asInt(e.weekday) === idx).sort((a, b) => asInt(a.start_min) - asInt(b.start_min));
+  return entriesOnDate(visibleEntries(), date);
 }
 function isDoneOn(entry, key) { return S.completions.includes(`${entry.id}|${key}`); }
 function isDoneToday(entry, key) { return isDoneOn(entry, key); }

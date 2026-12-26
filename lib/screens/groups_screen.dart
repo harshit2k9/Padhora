@@ -903,32 +903,58 @@ class _CreateGroupSheet extends StatefulWidget {
 }
 
 class _CreateGroupSheetState extends State<_CreateGroupSheet> {
-  final _name = TextEditingController();
-  final _branch = TextEditingController();
+  final _section = TextEditingController();
+  final _college = TextEditingController();
+  final _gradYear = TextEditingController();
   final _description = TextEditingController();
-  int _year = 1;
   bool _saving = false;
 
   @override
   void dispose() {
-    _name.dispose();
-    _branch.dispose();
+    _section.dispose();
+    _college.dispose();
+    _gradYear.dispose();
     _description.dispose();
     super.dispose();
   }
 
+  String get _standardName => standardGroupName(
+        section: _section.text,
+        college: _college.text,
+        gradYear: _gradYear.text,
+      );
+
+  int _computedYear() {
+    final raw = _gradYear.text.trim().replaceAll(RegExp(r"[^0-9]"), '');
+    if (raw.isEmpty) return 1;
+    final full = raw.length == 2 ? 2000 + int.parse(raw) : int.parse(raw);
+    return (4 - (full - DateTime.now().year)).clamp(1, 5);
+  }
+
   Future<void> _create() async {
-    if (_name.text.trim().isEmpty) {
-      showToast(context, 'Give the group a name.', isError: true);
+    final section = _section.text.trim();
+    final college = _college.text.trim();
+    final grad = _gradYear.text.trim().replaceAll(RegExp(r"[^0-9]"), '');
+    if (section.isEmpty) {
+      showToast(context, 'Enter the section (e.g. MCE-2).', isError: true);
       return;
     }
+    if (college.isEmpty) {
+      showToast(context, 'Enter the college (e.g. DTU).', isError: true);
+      return;
+    }
+    if (grad.isEmpty || grad.length < 2) {
+      showToast(context, 'Enter the grad year (e.g. 30 for \'30).', isError: true);
+      return;
+    }
+    final name = _standardName;
     final state = HiveScope.of(context);
     final navigator = Navigator.of(context);
     setState(() => _saving = true);
     final err = await state.createSection(
-      name: _name.text,
-      branch: _branch.text,
-      year: _year,
+      name: name,
+      branch: college,
+      year: _computedYear(),
       description: _description.text,
     );
     if (!mounted) return;
@@ -937,7 +963,7 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
       showToast(context, err, isError: true);
       return;
     }
-    showToast(context, '${_name.text.trim()} created — share its invite code');
+    showToast(context, '$name created — share its invite code');
     navigator.pop();
   }
 
@@ -967,34 +993,85 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
             ],
           ),
           const Text(
-            'Groups are not part of registration — a section admin creates one here, '
-            'then shares its invite code so everyone else can join.',
+            'Groups follow one standard name so students find the right section fast:',
             style: TextStyle(color: Hive.muted, fontSize: 12.5, height: 1.45),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Hive.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Hive.primary.withValues(alpha: 0.3)),
+            ),
+            child: const Text(
+              "Section(MCE-2) - College (DTU) - Grad Year ('30)",
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 16),
           TextField(
-            controller: _name,
+            controller: _section,
             autofocus: true,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(hintText: 'Group name (e.g. CSE 3 · Section A)'),
+            textCapitalization: TextCapitalization.characters,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'Section (e.g. MCE-2)',
+              prefixIcon: Icon(Icons.groups_2_outlined, size: 19, color: Hive.muted),
+            ),
           ),
           const SizedBox(height: 12),
           TextField(
-            controller: _branch,
+            controller: _college,
             textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(hintText: 'Branch (e.g. CSE)'),
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'College (e.g. DTU)',
+              prefixIcon: Icon(Icons.account_balance_outlined, size: 19, color: Hive.muted),
+            ),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<int>(
-            initialValue: _year,
-            dropdownColor: Hive.surfaceHi,
-            decoration: const InputDecoration(hintText: 'Year'),
-            items: const [1, 2, 3, 4, 5]
-                .map((y) => DropdownMenuItem(value: y, child: Text('Year $y')))
-                .toList(),
-            onChanged: (v) => setState(() => _year = v ?? 1),
+          TextField(
+            controller: _gradYear,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: "Grad year (e.g. 30 for '30)",
+              counterText: '',
+              prefixIcon: Icon(Icons.school_outlined, size: 19, color: Hive.muted),
+            ),
           ),
           const SizedBox(height: 12),
+          if (_section.text.trim().isNotEmpty &&
+              _college.text.trim().isNotEmpty &&
+              _gradYear.text.trim().isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Hive.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Hive.line),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.preview_outlined, size: 16, color: Hive.mint),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _standardName,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Hive.mint,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           TextField(
             controller: _description,
             maxLines: 2,
@@ -1012,7 +1089,7 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
                   )
-                : const Text('Create group & become admin'),
+                : const Text('Create section & become admin'),
           ),
         ],
       ),

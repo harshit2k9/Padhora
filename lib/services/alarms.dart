@@ -65,6 +65,8 @@ class AlarmService {
     required List<TimetableEntry> entries,
     required List<Assignment> assignments,
     required List<Exam> exams,
+    Map<String, bool> skipped = const {},
+    Map<String, TimetableEntry> overrides = const {},
   }) async {
     await init();
     await cancelAll();
@@ -72,14 +74,25 @@ class AlarmService {
     var id = 1000;
     final now = DateTime.now();
     var scheduled = 0;
+    final today = DateTime(now.year, now.month, now.day);
 
-    for (final entry in entries) {
-      final slot = nextOccurrence(entry.weekday, entry.startMin);
-      // Non-repeating study blocks fire only once; repeating ones repeat for
-      // the next 3 weeks so a quiet week doesn't go silent.
-      final weeks = (entry.isStudy && !entry.isRepeating) ? 1 : 3;
-      for (var week = 0; week < weeks; week++) {
-        final when = slot.add(Duration(days: 7 * week));
+    // Look ahead 14 days. Study blocks run daily, classes run on their
+    // weekdays; start/end dates and one-day edits are respected.
+    for (var offset = 0; offset < 14; offset++) {
+      final day = today.add(Duration(days: offset));
+      final key = dayKey(day);
+      for (final base in entries) {
+        final exceptionKey = '${base.id}|$key';
+        if (skipped[exceptionKey] == true) continue;
+        final entry = overrides[exceptionKey] ?? base;
+        if (!entry.occursOn(day) && overrides[exceptionKey] == null) continue;
+        final when = DateTime(
+          day.year,
+          day.month,
+          day.day,
+          entry.startMin ~/ 60,
+          entry.startMin % 60,
+        );
         if (entry.isStudy) {
           scheduled += await _schedule(
             id: id++,
