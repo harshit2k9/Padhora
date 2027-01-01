@@ -426,22 +426,16 @@ class AttendanceRecord {
   final DateTime date;
   final String status;
 
-  /// Hours counted for this mark (the scheduled length of the class).
-  /// Older rows without an `hours` column default to 1 hour.
-  final double hours;
-
   const AttendanceRecord({
     required this.id,
     required this.subject,
     required this.date,
     required this.status,
-    this.hours = 1,
   });
 
   factory AttendanceRecord.fromMap(Map<String, dynamic> m) {
     final raw = asString(m['on_date']);
     final parts = raw.split('-');
-    final h = asDouble(m['hours'], 1);
     return AttendanceRecord(
       id: asString(m['id']),
       subject: asString(m['subject']),
@@ -449,7 +443,6 @@ class AttendanceRecord {
           ? DateTime(asInt(parts[0]), asInt(parts[1]), asInt(parts[2]))
           : DateTime.now(),
       status: asString(m['status'], 'present'),
-      hours: h > 0 ? h : 1,
     );
   }
 }

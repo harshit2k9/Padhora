@@ -722,9 +722,6 @@ end $$;
 --     Confirming it is the only way to earn the +5 attendance points.
 -- ============================================================
 alter table public.attendance drop constraint if exists attendance_status_check;
--- Hours counted for each mark (the scheduled length of the class).
--- Older rows default to 1 hour so existing totals stay compatible.
-alter table public.attendance add column if not exists hours numeric(5,2) not null default 1;
 alter table public.attendance add constraint attendance_status_check
   check (status in ('present', 'absent', 'cancelled', 'pending'));
 

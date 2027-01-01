@@ -26,8 +26,8 @@ function slotHtml(entry, key, options = {}) {
       <div class="sub">${entry.topic ? esc(entry.topic) + ' · ' : ''}${entry.kind === 'study' ? 'Study block' : 'Class'}${entry.is_shared ? ' · section' : ''}</div>
       <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">
         ${options.attendance
-          ? `<button class="btn small-btn soft" data-attend="${esc(entry.subject)}" data-key="${key}" data-hours="${entryHours(entry)}">Present · ${fmtHrs(entryHours(entry))}</button>
-             <button class="btn small-btn ghost" data-absent="${esc(entry.subject)}" data-key="${key}" data-hours="${entryHours(entry)}">Absent · ${fmtHrs(entryHours(entry))}</button>`
+          ? `<button class="btn small-btn soft" data-attend="${esc(entry.subject)}" data-key="${key}">Present · ${fmtHrs(entryHours(entry))}</button>
+             <button class="btn small-btn ghost" data-absent="${esc(entry.subject)}" data-key="${key}">Absent · ${fmtHrs(entryHours(entry))}</button>`
           : `<button class="btn small-btn ${done ? 'done-pill' : 'soft'}" data-complete="${esc(entry.id)}" data-key="${key}">${done ? '✓ Done' : 'Mark done'}</button>`}
         ${canEdit ? `<button class="btn small-btn ghost" data-edit-entry="${esc(entry.id)}" data-key="${key}">Edit</button>` : ''}
         ${!options.attendance ? `<button class="btn small-btn ghost" data-focus-entry="${esc(entry.id)}">Focus</button>` : ''}
@@ -105,8 +105,8 @@ Views.mount.today = () => {
   $$('[data-add-entry]').forEach((b) => b.onclick = () => openEntryModal());
   wireGroupFilter();
   wireSlotActions();
-  $$('[data-attend]').forEach((b) => b.onclick = () => markAttendance(b.dataset.attend, b.dataset.key, 'present', Number(b.dataset.hours)));
-  $$('[data-absent]').forEach((b) => b.onclick = () => markAttendance(b.dataset.absent, b.dataset.key, 'absent', Number(b.dataset.hours)));
+  $$('[data-attend]').forEach((b) => b.onclick = () => markAttendance(b.dataset.attend, b.dataset.key, 'present'));
+  $$('[data-absent]').forEach((b) => b.onclick = () => markAttendance(b.dataset.absent, b.dataset.key, 'absent'));
   $$('[data-submit]').forEach((b) => b.onclick = () => {
     const a = S.assignments.find((x) => x.id === b.dataset.submit);
     if (a) submitAssignment(a);
@@ -600,7 +600,7 @@ Views.attendance = () => {
   const markBtn = (label, status, g, rec) => {
     const active = rec && rec.status === status;
     const cls = active ? (status === 'present' ? 'done-pill' : 'soft') : status === 'cancelled' ? 'ghost' : 'soft';
-    return `<button class="btn small-btn ${cls}" data-att-mark="${status}" data-att="${status}" data-subject="${esc(g.subject)}" data-key="${key}" data-hours="${g.hours}">${label}</button>`;
+    return `<button class="btn small-btn ${cls}" data-att-mark="${status}" data-att="${status}" data-subject="${esc(g.subject)}" data-key="${key}">${label}</button>`;
   };
   return `${pageHead('Attendance', 'Mark classes in hours and track your 75% warning')}
     <div class="stat-grid">
@@ -637,8 +637,8 @@ Views.attendance = () => {
     ${pending.length ? `<div class="section-title">Waiting for you</div>
       ${pending.map((a) => `<div class="list-item"><div class="ico-box" style="background:rgba(255,138,76,.15)">?</div>
         <div class="grow"><div class="title">${esc(a.subject)}</div><div class="sub">${esc(prettyDate(a.on_date))} · ${fmtHrs(attendanceHours(a))} · class ended</div></div>
-        <button class="btn small-btn soft" data-att="present" data-subject="${esc(a.subject)}" data-key="${String(a.on_date).slice(0, 10)}" data-hours="${attendanceHours(a)}">Present</button>
-        <button class="btn small-btn ghost" data-att="absent" data-subject="${esc(a.subject)}" data-key="${String(a.on_date).slice(0, 10)}" data-hours="${attendanceHours(a)}">Absent</button>
+        <button class="btn small-btn soft" data-att="present" data-subject="${esc(a.subject)}" data-key="${String(a.on_date).slice(0, 10)}">Present</button>
+        <button class="btn small-btn ghost" data-att="absent" data-subject="${esc(a.subject)}" data-key="${String(a.on_date).slice(0, 10)}">Absent</button>
       </div>`).join('')}` : ''}
     <div class="section-title">By subject</div>
     ${summary.length ? summary.map((s) => `<div class="card tight" style="margin-bottom:8px">
@@ -650,14 +650,13 @@ Views.attendance = () => {
     <form class="card" id="att-form">
       <label class="field"><span>Subject</span><input name="subject" required placeholder="e.g. Data Structures"></label>
       <label class="field"><span>Date</span><input name="date" type="date" value="${key}" required></label>
-      <label class="field"><span>Hours</span><input name="hours" type="number" min="0.5" step="0.5" value="1" required></label>
       <label class="field"><span>Status</span><select name="status"><option value="present">Present</option><option value="absent">Absent</option><option value="cancelled">Cancelled</option></select></label>
       <button class="btn block" type="submit">Save</button>
     </form>`;
 };
 Views.mount.attendance = () => {
-  $$('[data-att-mark], [data-att]').forEach((b) => b.onclick = () =>
-    markAttendance(b.dataset.subject, b.dataset.key, b.dataset.att, Number(b.dataset.hours)));
+  $$('[data-att]').forEach((b) => b.onclick = () =>
+    markAttendance(b.dataset.subject, b.dataset.key, b.dataset.att));
   $$('[data-att-shift]').forEach((b) => b.onclick = () => {
     const d = parseDay(S.attDate || dayKey(new Date()));
     d.setDate(d.getDate() + asInt(b.dataset.attShift));
@@ -671,7 +670,7 @@ Views.mount.attendance = () => {
   if (form) form.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(form);
-    markAttendance(f.get('subject'), f.get('date'), f.get('status'), Number(f.get('hours')) || 1);
+    markAttendance(f.get('subject'), f.get('date'), f.get('status'));
   };
 };
 function neededFor75(s) {

@@ -35,8 +35,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
     final overall = state.overallAttendancePercent;
-    final presentHours = state.attendancePresentHours as double;
-    final totalHours = state.attendanceTotalHours as double;
+    final presentHours = state.attendancePresentHours;
+    final totalHours = state.attendanceTotalHours;
 
     if (state.loading && state.entries.isEmpty) {
       return const SubPage(
@@ -61,14 +61,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
 
     final key = dayKey(_selectedDate);
-    final scheduled = (state.entriesForDate(_selectedDate) as List<TimetableEntry>)
+    final scheduled = state.entriesForDate(_selectedDate)
         .where((e) => e.kind == 'class')
         .toList();
     final bySubject = <String, List<TimetableEntry>>{};
     for (final entry in scheduled) {
       bySubject.putIfAbsent(entry.subject, () => <TimetableEntry>[]).add(entry);
     }
-    final dayRecords = (state.attendance as List<AttendanceRecord>)
+    final dayRecords = state.attendance
         .where((r) => dayKey(r.date) == key)
         .toList();
 
@@ -107,8 +107,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               final entries = group.value;
               final scheduledHours =
                   entries.fold<double>(0, (sum, e) => sum + e.hours);
-              final subjectSummary = (state.attendanceSummary as List<AttendanceSummary>)
-                  .firstWhere(
+              final subjectSummary = state.attendanceSummary.firstWhere(
                 (s) => s.subject == subject,
                 orElse: () => AttendanceSummary(subject, 0, 0),
               );
@@ -126,9 +125,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           if (state.attendance.isNotEmpty) ...[
             const SizedBox(height: 20),
             const SectionLabel('Recent log'),
-            ...(state.attendance as List<AttendanceRecord>)
+            ...state.attendance
                 .take(12)
-                .map((r) => _LogRow(record: r)),
+                .map((r) => _LogRow(record: r, hours: state.hoursForRecord(r))),
           ],
         ],
       ),
@@ -148,7 +147,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         subject: subject,
         date: date,
         status: status,
-        hours: hours,
       );
       if (!context.mounted) return;
       showToast(
@@ -488,9 +486,10 @@ class _MarkButton extends StatelessWidget {
 }
 
 class _LogRow extends StatelessWidget {
-  const _LogRow({required this.record});
+  const _LogRow({required this.record, required this.hours});
 
   final AttendanceRecord record;
+  final double hours;
 
   @override
   Widget build(BuildContext context) {
@@ -524,7 +523,7 @@ class _LogRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            fmtHours(record.hours),
+            fmtHours(hours),
             style: const TextStyle(color: Hive.muted, fontSize: 11),
           ),
           const SizedBox(width: 8),

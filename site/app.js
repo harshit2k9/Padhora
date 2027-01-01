@@ -625,19 +625,14 @@ const submitAssignment = guard(async (assignment) => {
   render();
 });
 
-const markAttendance = guard(async (subject, key, status, hours) => {
-  const h = attendanceHours({ hours: hours });
-  const row = { user_id: S.me.id, subject, on_date: key, status };
-  let { error } = await sb.from('attendance').upsert({ ...row, hours: h },
-    { onConflict: 'user_id,subject,on_date' });
-  if (error) {
-    // Older databases may not have the `hours` column yet.
-    ({ error } = await sb.from('attendance').upsert(row,
-      { onConflict: 'user_id,subject,on_date' }));
-  }
+const markAttendance = guard(async (subject, key, status) => {
+  const { error } = await sb.from('attendance').upsert({
+    user_id: S.me.id, subject, on_date: key, status,
+  }, { onConflict: 'user_id,subject,on_date' });
   if (error) throw error;
   S.attendance = (await sb.from('attendance').select('*').eq('user_id', S.me.id).order('on_date', { ascending: false })).data || [];
   await refreshPoints();
+  const h = attendanceHours({ subject, on_date: key });
   toast(status === 'present' ? `Attendance marked present for ${fmtHrs(h)}. +5 points.` : `Attendance updated for ${fmtHrs(h)}.`);
   render();
 });
@@ -1536,9 +1531,15 @@ function chatMessagesHtml() {
 function safeLink(url) {
   return /^https?:\/\//i.test(String(url || '')) ? url : '#';
 }
+/// Hours for one attendance mark, taken from the timetable slots scheduled
+/// for that subject on that date. Falls back to 1 hour when none match.
 function attendanceHours(row) {
-  const h = Number(row && row.hours);
-  return Number.isFinite(h) && h > 0 ? h : 1;
+  if (!row) return 1;
+  const key = String(row.on_date || '').slice(0, 10);
+  const day = key ? parseDay(key) : new Date();
+  const slots = entriesOnDate(S.entries, day).filter((e) => e.kind === 'class' && e.subject === row.subject);
+  const total = slots.reduce((sum, e) => sum + entryHours(e), 0);
+  return total > 0 ? total : 1;
 }
 /// Scheduled length of a timetable slot in hours (e.g. 9:00–11:00 = 2).
 function entryHours(entry) {
