@@ -492,6 +492,7 @@ class AppState extends ChangeNotifier {
                   'subject': a.subject,
                   'on_date': dayKey(a.date),
                   'status': a.status,
+                  'hours': a.hours,
                 })
             .toList());
     await LocalCache.instance.replaceTable(
@@ -1220,19 +1221,28 @@ class AppState extends ChangeNotifier {
     required String subject,
     required DateTime date,
     required String status,
+    double hours = 1,
   }) async {
     if (me == null) return;
-    final payload = {
+    final safeHours = hours > 0 ? hours : 1.0;
+    final base = {
       'user_id': me!.id,
       'subject': subject,
       'on_date': dayKey(date),
       'status': status,
     };
+    final payload = {...base, 'hours': safeHours};
     try {
       await client.from('attendance').upsert(payload,
           onConflict: 'user_id,subject,on_date');
     } catch (_) {
-      await queuePending('attendance', 'upsert', payload);
+      // Older databases do not have the `hours` column yet.
+      try {
+        await client.from('attendance').upsert(base,
+            onConflict: 'user_id,subject,on_date');
+      } catch (_) {
+        await queuePending('attendance', 'upsert', base);
+      }
     }
     final rows =
         await client.from('attendance').select().eq('user_id', me!.id).order('on_date', ascending: false);
@@ -1266,15 +1276,23 @@ class AppState extends ChangeNotifier {
       final missing = finished.where((e) => !marked.contains(e.subject)).toList();
       if (missing.isEmpty) return;
       for (final entry in missing) {
+        final row = {
+          'user_id': me!.id,
+          'subject': entry.subject,
+          'on_date': today,
+          'status': 'pending',
+        };
         try {
-          await client.from('attendance').upsert({
-            'user_id': me!.id,
-            'subject': entry.subject,
-            'on_date': today,
-            'status': 'pending',
-          }, onConflict: 'user_id,subject,on_date');
+          await client.from('attendance').upsert({...row, 'hours': entry.hours},
+              onConflict: 'user_id,subject,on_date');
         } catch (_) {
-          return; // Schema without 'pending' yet: leave manual attendance.
+          try {
+            // Older schema without `hours` (or without `pending`).
+            await client.from('attendance').upsert(row,
+                onConflict: 'user_id,subject,on_date');
+          } catch (_) {
+            return; // Schema without 'pending' yet: leave manual attendance.
+          }
         }
       }
       final rows = await client
@@ -1294,7 +1312,8 @@ class AppState extends ChangeNotifier {
     required String subject,
     required DateTime date,
     required String status,
-  }) => markAttendance(subject: subject, date: date, status: status);
+    double hours = 1,
+  }) => markAttendance(subject: subject, date: date, status: status, hours: hours);
 
   List<AttendanceSummary> get lowAttendanceSubjects => attendanceSummary
       .where((s) => s.total > 0 && s.percent < 75)
@@ -2110,10 +2129,12 @@ class AppState extends ChangeNotifier {
       map.putIfAbsent(r.subject, () => []).add(r);
     }
     final out = map.entries.map((e) {
-      final present = e.value.where((r) => r.status == 'present').length;
+      final present = e.value
+          .where((r) => r.status == 'present')
+          .fold<double>(0, (sum, r) => sum + r.hours);
       final total = e.value
           .where((r) => r.status != 'cancelled' && r.status != 'pending')
-          .length;
+          .fold<double>(0, (sum, r) => sum + r.hours);
       return AttendanceSummary(e.key, present, total);
     }).toList()
       ..sort((a, b) => a.percent.compareTo(b.percent));
@@ -2121,12 +2142,24 @@ class AppState extends ChangeNotifier {
   }
 
   int get overallAttendancePercent {
-    final present = attendance.where((r) => r.status == 'present').length;
+    final present = attendance
+        .where((r) => r.status == 'present')
+        .fold<double>(0, (sum, r) => sum + r.hours);
     final total = attendance
         .where((r) => r.status != 'cancelled' && r.status != 'pending')
-        .length;
-    return total == 0 ? 0 : ((present / total) * 100).round();
+        .fold<double>(0, (sum, r) => sum + r.hours);
+    return total <= 0 ? 0 : ((present / total) * 100).round();
   }
+
+  /// Total attended hours across all marked records.
+  double get attendancePresentHours => attendance
+      .where((r) => r.status == 'present')
+      .fold<double>(0, (sum, r) => sum + r.hours);
+
+  /// Total counted hours across all marked records.
+  double get attendanceTotalHours => attendance
+      .where((r) => r.status != 'cancelled' && r.status != 'pending')
+      .fold<double>(0, (sum, r) => sum + r.hours);
 
   // -------------------------------------------------------- score windows
   int get pointsThisWeek {

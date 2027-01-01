@@ -6,70 +6,156 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/subpage.dart';
 
-class AttendanceScreen extends StatelessWidget {
+class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({super.key});
+
+  @override
+  State<AttendanceScreen> createState() => _AttendanceScreenState();
+}
+
+class _AttendanceScreenState extends State<AttendanceScreen> {
+  DateTime _selectedDate = dateOnly(DateTime.now());
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked == null) return;
+    setState(() => _selectedDate = dateOnly(picked));
+  }
+
+  void _shiftDay(int days) {
+    setState(() => _selectedDate = dateOnly(_selectedDate.add(Duration(days: days))));
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = HiveScope.of(context);
-    final summary = state.attendanceSummary;
-    final subjects = <String>{
-      ...state.entries.map((e) => e.subject),
-      ...state.attendance.map((a) => a.subject),
-      ...state.exams.map((e) => e.subject),
-    }.toList()
-      ..sort();
     final overall = state.overallAttendancePercent;
-    final today = DateTime.now();
-    final todayRecords = state.attendance.where((r) => dayKey(r.date) == dayKey(today)).toList();
+    final presentHours = state.attendancePresentHours as double;
+    final totalHours = state.attendanceTotalHours as double;
+
+    if (state.loading && state.entries.isEmpty) {
+      return const SubPage(
+        title: 'Attendance',
+        child: Center(child: Loader()),
+      );
+    }
+
+    if (state.error != null && state.entries.isEmpty) {
+      return SubPage(
+        title: 'Attendance',
+        child: EmptyState(
+          icon: Icons.cloud_off_rounded,
+          title: 'Could not load attendance',
+          message: '${state.error}',
+          action: TextButton(
+            onPressed: () => state.loadAll(),
+            child: const Text('Try again'),
+          ),
+        ),
+      );
+    }
+
+    final key = dayKey(_selectedDate);
+    final scheduled = (state.entriesForDate(_selectedDate) as List<TimetableEntry>)
+        .where((e) => e.kind == 'class')
+        .toList();
+    final bySubject = <String, List<TimetableEntry>>{};
+    for (final entry in scheduled) {
+      bySubject.putIfAbsent(entry.subject, () => <TimetableEntry>[]).add(entry);
+    }
+    final dayRecords = (state.attendance as List<AttendanceRecord>)
+        .where((r) => dayKey(r.date) == key)
+        .toList();
 
     return SubPage(
       title: 'Attendance',
-      subtitle: '${state.attendance.length} classes marked',
+      subtitle: totalHours > 0
+          ? '${fmtHours(presentHours)} of ${fmtHours(totalHours)} attended'
+          : '${state.attendance.length} marks logged',
       child: ListView(
         padding: EdgeInsets.zero,
         children: [
-          _OverallCard(percent: overall, total: state.attendance.length),
+          _OverallCard(percent: overall, totalHours: totalHours),
           const SizedBox(height: 18),
-          SectionLabel('Mark today · ${DateFormat('EEE d MMM').format(today)}'),
-          if (subjects.isEmpty)
-            const EmptyState(
-              icon: Icons.fact_check_outlined,
-              title: 'No subjects yet',
-              message: 'Add slots to your timetable and your subjects will appear here.',
+          _DaySelector(
+            date: _selectedDate,
+            onPrev: () => _shiftDay(-1),
+            onNext: () => _shiftDay(1),
+            onPick: _pickDate,
+            onToday: () => setState(() => _selectedDate = dateOnly(DateTime.now())),
+          ),
+          const SizedBox(height: 14),
+          SectionLabel('Scheduled classes · ${DateFormat('EEE d MMM').format(_selectedDate)}'),
+          if (bySubject.isEmpty)
+            EmptyState(
+              icon: Icons.event_busy_outlined,
+              title: 'No classes scheduled for this date',
+              message: 'Pick another day or add a class slot to your timetable.',
+              action: TextButton(
+                onPressed: _pickDate,
+                child: const Text('Choose a date'),
+              ),
             )
           else
-            ...subjects.map((subject) {
-              final subjectSummary = summary.firstWhere(
+            ...bySubject.entries.map((group) {
+              final subject = group.key;
+              final entries = group.value;
+              final scheduledHours =
+                  entries.fold<double>(0, (sum, e) => sum + e.hours);
+              final subjectSummary = (state.attendanceSummary as List<AttendanceSummary>)
+                  .firstWhere(
                 (s) => s.subject == subject,
                 orElse: () => AttendanceSummary(subject, 0, 0),
               );
-              final marked = todayRecords.where((r) => r.subject == subject).toList();
+              final marked = dayRecords.where((r) => r.subject == subject).toList();
               return _SubjectRow(
                 subject: subject,
+                entries: entries,
+                scheduledHours: scheduledHours,
                 summary: subjectSummary,
                 todayStatus: marked.isEmpty ? null : marked.first.status,
-                onMark: (status) => _mark(context, subject, today, status),
+                onMark: (status) =>
+                    _mark(context, subject, _selectedDate, scheduledHours, status),
               );
             }),
           if (state.attendance.isNotEmpty) ...[
             const SizedBox(height: 20),
             const SectionLabel('Recent log'),
-            ...state.attendance.take(12).map((r) => _LogRow(record: r)),
+            ...(state.attendance as List<AttendanceRecord>)
+                .take(12)
+                .map((r) => _LogRow(record: r)),
           ],
         ],
       ),
     );
   }
 
-  Future<void> _mark(BuildContext context, String subject, DateTime date, String status) async {
+  Future<void> _mark(
+    BuildContext context,
+    String subject,
+    DateTime date,
+    double hours,
+    String status,
+  ) async {
     final state = HiveScope.of(context);
     try {
-      await state.markAttendance(subject: subject, date: date, status: status);
+      await state.markAttendance(
+        subject: subject,
+        date: date,
+        status: status,
+        hours: hours,
+      );
       if (!context.mounted) return;
       showToast(
         context,
-        status == 'present' ? 'Marked present · +5 points' : 'Marked absent',
+        status == 'present'
+            ? 'Marked present · ${fmtHours(hours)} · +5 points'
+            : 'Marked $status · ${fmtHours(hours)}',
       );
     } catch (_) {
       if (!context.mounted) return;
@@ -78,16 +164,88 @@ class AttendanceScreen extends StatelessWidget {
   }
 }
 
+class _DaySelector extends StatelessWidget {
+  const _DaySelector({
+    required this.date,
+    required this.onPrev,
+    required this.onNext,
+    required this.onPick,
+    required this.onToday,
+  });
+
+  final DateTime date;
+  final VoidCallback onPrev;
+  final VoidCallback onNext;
+  final VoidCallback onPick;
+  final VoidCallback onToday;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = dateOnly(DateTime.now());
+    final isToday = dayKey(today) == dayKey(date);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: BoxDecoration(
+        color: Hive.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Hive.line),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: onPrev,
+            icon: const Icon(Icons.chevron_left_rounded, color: Hive.muted),
+            tooltip: 'Previous day',
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: onPick,
+              behavior: HitTestBehavior.opaque,
+              child: Column(
+                children: [
+                  Text(
+                    prettyDate(date),
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    DateFormat('EEEE, d MMMM').format(date),
+                    style: const TextStyle(color: Hive.muted, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (!isToday)
+            TextButton(
+              onPressed: onToday,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Today', style: TextStyle(fontSize: 11.5)),
+            ),
+          IconButton(
+            onPressed: onNext,
+            icon: const Icon(Icons.chevron_right_rounded, color: Hive.muted),
+            tooltip: 'Next day',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _OverallCard extends StatelessWidget {
-  const _OverallCard({required this.percent, required this.total});
+  const _OverallCard({required this.percent, required this.totalHours});
 
   final int percent;
-  final int total;
+  final double totalHours;
 
   @override
   Widget build(BuildContext context) {
     final safe = percent >= 75;
-    final color = total == 0
+    final color = totalHours <= 0
         ? Hive.muted
         : safe
             ? Hive.mint
@@ -101,14 +259,14 @@ class _OverallCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          ProgressRing(percent: total == 0 ? 0 : percent, size: 84, stroke: 8, color: color),
+          ProgressRing(percent: totalHours <= 0 ? 0 : percent, size: 84, stroke: 8, color: color),
           const SizedBox(width: 20),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  total == 0
+                  totalHours <= 0
                       ? 'Start marking'
                       : safe
                           ? 'You are safe'
@@ -116,12 +274,12 @@ class _OverallCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: total == 0 ? Hive.text : color,
+                    color: totalHours <= 0 ? Hive.text : color,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  total == 0
+                  totalHours <= 0
                       ? 'Mark your first class below to start calculating your percentage.'
                       : safe
                           ? '75% is the usual cutoff. Keep marking every class to stay above it.'
@@ -134,7 +292,7 @@ class _OverallCard extends StatelessWidget {
                     const Icon(Icons.info_outline, size: 12, color: Hive.muted),
                     const SizedBox(width: 5),
                     Text(
-                      '$total classes marked',
+                      '${fmtHours(totalHours)} of classes logged',
                       style: const TextStyle(color: Hive.muted, fontSize: 11),
                     ),
                   ],
@@ -151,19 +309,23 @@ class _OverallCard extends StatelessWidget {
 class _SubjectRow extends StatelessWidget {
   const _SubjectRow({
     required this.subject,
+    required this.entries,
+    required this.scheduledHours,
     required this.summary,
     required this.todayStatus,
     required this.onMark,
   });
 
   final String subject;
+  final List<TimetableEntry> entries;
+  final double scheduledHours;
   final AttendanceSummary summary;
   final String? todayStatus;
   final ValueChanged<String> onMark;
 
   @override
   Widget build(BuildContext context) {
-    final color = summary.total == 0
+    final color = summary.total <= 0
         ? Hive.muted
         : summary.percent >= 75
             ? Hive.mint
@@ -183,7 +345,7 @@ class _SubjectRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              ProgressRing(percent: summary.total == 0 ? 0 : summary.percent, size: 46, stroke: 5, color: color),
+              ProgressRing(percent: summary.total <= 0 ? 0 : summary.percent, size: 46, stroke: 5, color: color),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -195,25 +357,51 @@ class _SubjectRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      summary.total == 0
-                          ? 'Not marked yet'
-                          : '${summary.present}/${summary.total} attended'
-                              '${summary.percent < 75 && summary.total > 0 ? ' · attend ${summary.neededTo75} more' : ''}',
-                      style: TextStyle(color: color == Hive.muted ? Hive.muted : Hive.muted, fontSize: 11),
+                      summary.total <= 0
+                          ? 'Not marked yet · ${fmtHours(scheduledHours)} scheduled'
+                          : '${fmtHours(summary.present)} of ${fmtHours(summary.total)} hrs attended'
+                              '${summary.percent < 75 && summary.total > 0 ? ' · attend ${fmtHours(summary.neededTo75.toDouble())} more' : ''}',
+                      style: const TextStyle(color: Hive.muted, fontSize: 11),
                     ),
                   ],
                 ),
               ),
               if (summary.total > 0 && summary.percent >= 75)
-                Pill(label: 'safe', color: Hive.mint),
+                Pill(label: '${summary.percent}%', color: Hive.mint),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
+          for (final entry in entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  const Icon(Icons.schedule_rounded, size: 12, color: Hive.muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${fmtTimeRange(entry.startMin, entry.endMin)}'
+                      '${entry.room.isEmpty ? '' : ' · ${entry.room}'}',
+                      style: const TextStyle(color: Hive.muted, fontSize: 11.5),
+                    ),
+                  ),
+                  Text(
+                    fmtHours(entry.hours),
+                    style: const TextStyle(
+                      color: Hive.primary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: _MarkButton(
-                  label: 'Present',
+                  label: 'Present · ${fmtHours(scheduledHours)}',
                   icon: Icons.check_rounded,
                   active: todayStatus == 'present',
                   color: Hive.mint,
@@ -223,7 +411,7 @@ class _SubjectRow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: _MarkButton(
-                  label: 'Absent',
+                  label: 'Absent · ${fmtHours(scheduledHours)}',
                   icon: Icons.close_rounded,
                   active: todayStatus == 'absent',
                   color: Hive.danger,
@@ -269,7 +457,7 @@ class _MarkButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
         decoration: BoxDecoration(
           color: active ? color.withValues(alpha: 0.18) : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
@@ -280,12 +468,16 @@ class _MarkButton extends StatelessWidget {
           children: [
             Icon(icon, size: 14, color: active ? color : Hive.muted),
             const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? color : Hive.muted,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? color : Hive.muted,
+                ),
               ),
             ),
           ],
@@ -321,6 +513,8 @@ class _LogRow extends StatelessWidget {
           Expanded(
             child: Text(
               record.subject,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12.5),
             ),
           ),
@@ -328,7 +522,12 @@ class _LogRow extends StatelessWidget {
             DateFormat('d MMM').format(record.date),
             style: const TextStyle(color: Hive.muted, fontSize: 11),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
+          Text(
+            fmtHours(record.hours),
+            style: const TextStyle(color: Hive.muted, fontSize: 11),
+          ),
+          const SizedBox(width: 8),
           Text(
             record.status,
             style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600),

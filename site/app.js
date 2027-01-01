@@ -49,6 +49,7 @@ const S = {
   searchQuery: '',
   groupFilter: null,
   schedDay: null,
+  attDate: null,
   weekOffset: 0,
   focusSessions: [],
   archives: [],
@@ -185,7 +186,7 @@ function resetState() {
   S.resources = []; S.upvotes = new Set(); S.doubts = []; S.answers = []; S.members = [];
   S.messages = []; S.achievements = []; S.myBadges = new Set(); S.examTopics = [];
   S.weekly = {}; S.pointsByDay = {}; S.chatId = null; S.view = 'today'; S.filter = new Set();
-  S.groupFilter = null; S.schedDay = null; S.weekOffset = 0; S.searchQuery = '';
+  S.groupFilter = null; S.schedDay = null; S.attDate = null; S.weekOffset = 0; S.searchQuery = '';
   S.focusSessions = []; S.archives = []; S.focusEntryId = null;
   S.timetableExceptions = { skippedDates: {}, dayOverrides: {} };
   S.resourceSubject = 'all'; S.doubtSubject = 'all';
@@ -624,14 +625,20 @@ const submitAssignment = guard(async (assignment) => {
   render();
 });
 
-const markAttendance = guard(async (subject, key, status) => {
-  const { error } = await sb.from('attendance').upsert({
-    user_id: S.me.id, subject, on_date: key, status,
-  }, { onConflict: 'user_id,subject,on_date' });
+const markAttendance = guard(async (subject, key, status, hours) => {
+  const h = attendanceHours({ hours: hours });
+  const row = { user_id: S.me.id, subject, on_date: key, status };
+  let { error } = await sb.from('attendance').upsert({ ...row, hours: h },
+    { onConflict: 'user_id,subject,on_date' });
+  if (error) {
+    // Older databases may not have the `hours` column yet.
+    ({ error } = await sb.from('attendance').upsert(row,
+      { onConflict: 'user_id,subject,on_date' }));
+  }
   if (error) throw error;
   S.attendance = (await sb.from('attendance').select('*').eq('user_id', S.me.id).order('on_date', { ascending: false })).data || [];
   await refreshPoints();
-  toast(status === 'present' ? 'Attendance marked present. +5 points.' : 'Attendance updated.');
+  toast(status === 'present' ? `Attendance marked present for ${fmtHrs(h)}. +5 points.` : `Attendance updated for ${fmtHrs(h)}.`);
   render();
 });
 
@@ -1529,13 +1536,28 @@ function chatMessagesHtml() {
 function safeLink(url) {
   return /^https?:\/\//i.test(String(url || '')) ? url : '#';
 }
+function attendanceHours(row) {
+  const h = Number(row && row.hours);
+  return Number.isFinite(h) && h > 0 ? h : 1;
+}
+/// Scheduled length of a timetable slot in hours (e.g. 9:00–11:00 = 2).
+function entryHours(entry) {
+  const minutes = asInt(entry && entry.end_min) - asInt(entry && entry.start_min);
+  if (minutes <= 0) return 1;
+  return Math.round((minutes / 60) * 100) / 100;
+}
+function fmtHrs(hours) {
+  const n = Math.round((Number(hours) || 0) * 10) / 10;
+  return `${String(n).replace(/\.0$/, '')}h`;
+}
 function myAttendanceSummary() {
   const bySubject = {};
   for (const row of S.attendance) {
     if (row.status === 'cancelled' || row.status === 'pending') continue;
     const s = bySubject[row.subject] || (bySubject[row.subject] = { subject: row.subject, present: 0, total: 0 });
-    s.total += 1;
-    if (row.status === 'present') s.present += 1;
+    const h = attendanceHours(row);
+    s.total += h;
+    if (row.status === 'present') s.present += h;
   }
   return Object.values(bySubject).map((s) => ({ ...s, percent: s.total ? Math.round((s.present / s.total) * 100) : 0 }));
 }

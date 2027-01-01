@@ -102,6 +102,15 @@ String hoursLabel(int minutes) {
   return h == h.roundToDouble() ? '${h.toInt()}h' : '${h.toStringAsFixed(1)}h';
 }
 
+/// "1h", "1.5h", "2h" for attendance hours.
+String fmtHours(double hours) {
+  if (hours <= 0) return '0h';
+  final rounded = (hours * 10).round() / 10;
+  return rounded == rounded.roundToDouble()
+      ? '${rounded.toInt()}h'
+      : '${rounded.toStringAsFixed(1)}h';
+}
+
 String prettyDate(DateTime d) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
@@ -249,6 +258,13 @@ class TimetableEntry {
   });
 
   bool get isStudy => kind == 'study';
+
+  /// Scheduled length of this slot in hours. A 9:00–11:00 class is 2 hours.
+  double get hours {
+    final minutes = endMin - startMin;
+    if (minutes <= 0) return 1;
+    return (minutes / 60 * 100).round() / 100;
+  }
 
   /// Class reminders land 30 minutes before the slot, study alarms on time.
   int get reminderMinutesBefore => isStudy ? 0 : 30;
@@ -410,16 +426,22 @@ class AttendanceRecord {
   final DateTime date;
   final String status;
 
+  /// Hours counted for this mark (the scheduled length of the class).
+  /// Older rows without an `hours` column default to 1 hour.
+  final double hours;
+
   const AttendanceRecord({
     required this.id,
     required this.subject,
     required this.date,
     required this.status,
+    this.hours = 1,
   });
 
   factory AttendanceRecord.fromMap(Map<String, dynamic> m) {
     final raw = asString(m['on_date']);
     final parts = raw.split('-');
+    final h = asDouble(m['hours'], 1);
     return AttendanceRecord(
       id: asString(m['id']),
       subject: asString(m['subject']),
@@ -427,6 +449,7 @@ class AttendanceRecord {
           ? DateTime(asInt(parts[0]), asInt(parts[1]), asInt(parts[2]))
           : DateTime.now(),
       status: asString(m['status'], 'present'),
+      hours: h > 0 ? h : 1,
     );
   }
 }
@@ -478,29 +501,30 @@ class SubjectHours {
   int get totalMinutes => plannedMinutes + focusedMinutes;
 }
 
+/// Attendance totals in hours. [present] and [total] are hour sums.
 class AttendanceSummary {
   final String subject;
-  final int present;
-  final int total;
+  final double present;
+  final double total;
 
   const AttendanceSummary(this.subject, this.present, this.total);
 
-  int get percent => total == 0 ? 0 : ((present / total) * 100).round();
+  int get percent => total <= 0 ? 0 : ((present / total) * 100).round();
   int get neededTo75 {
-    if (total == 0) return 0;
+    if (total <= 0) return 0;
     var need = 0;
     var p = present;
     var t = total;
     while ((p / t) * 100 < 75 && need < 400) {
-      p++;
-      t++;
+      p += 1;
+      t += 1;
       need++;
     }
     return need;
   }
 
   int get canSkip {
-    if (total == 0) return 0;
+    if (total <= 0) return 0;
     var skip = 0;
     while (total + skip > 0 && (present / (total + skip)) * 100 >= 75) {
       skip++;
